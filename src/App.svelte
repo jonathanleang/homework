@@ -14,6 +14,7 @@
   import YouTubePlayer from './lib/YouTubePlayer.svelte'
   import WhackAMoleGame from './lib/WhackAMoleGame.svelte'
   import DiggingGame from './lib/DiggingGame.svelte'
+  import TicTacToeGame from './lib/TicTacToeGame.svelte'
   const base = import.meta.env.BASE_URL
   let view = 'menu'
   let grid = 4
@@ -139,6 +140,11 @@
           <h2>Video</h2>
           <p>Animal Classification</p>
         </button>
+        <button class="card" on:click={() => setView('youtube4')}>
+          <div class="thumb yt-thumb"><span class="yt-play"></span></div>
+          <h2>Video</h2>
+          <p>Cloudbabies</p>
+        </button>
         <button class="card" on:click={() => setView('fishguys')}>
           <div class="thumb yt-thumb"><span class="yt-play"></span></div>
           <h2>Channel</h2>
@@ -148,6 +154,11 @@
           <div class="thumb memory-thumb">🔨</div>
           <h2>Whack-a-Pest</h2>
           <p>Smash the pests</p>
+        </button>
+        <button class="card" on:click={() => setView('tictactoe')}>
+          <div class="thumb abc-thumb">XO</div>
+          <h2>Tic Tac Toe</h2>
+          <p>Get 3 in a row</p>
         </button>
       </div>
     </section>
@@ -253,6 +264,11 @@
       <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
     </nav>
     <YouTubePlayer videoId="P9ptHAClC4Q" />
+  {:else if view === 'youtube4'}
+    <nav class="topbar">
+      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
+    </nav>
+    <YouTubePlayer videoId="HsLvHFW7k-Y" />
   {:else if view === 'fishguys'}
     <nav class="topbar">
       <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
@@ -263,6 +279,11 @@
       <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
     </nav>
     <DiggingGame />
+  {:else if view === 'tictactoe'}
+    <nav class="topbar">
+      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
+    </nav>
+    <TicTacToeGame />
   {/if}
 </main>
 

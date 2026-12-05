@@ -88,6 +88,64 @@ export function randomPraise() {
 }
 
 // ---------------------------------------------------------------------------
+// Voice packs & phonics data
+// ---------------------------------------------------------------------------
+
+export const VOICE_PACKS = [
+  { id: 'maisie', label: 'Maisie (UK Kid)', icon: '👧', lang: 'en-GB' },
+  { id: 'libby', label: 'Libby (UK Teacher)', icon: '👩‍🏫', lang: 'en-GB' },
+  { id: 'jenny', label: 'Jenny (US Teacher)', icon: '🎓', lang: 'en-US' },
+  { id: 'browser', label: 'Browser Voice', icon: '🔊', lang: 'en-GB' },
+]
+
+export const PHONICS_MAP = {
+  A: { word: 'apple', emoji: '🍎', phrase: 'A is for apple!' },
+  B: { word: 'bear', emoji: '🐻', phrase: 'B is for bear!' },
+  C: { word: 'cat', emoji: '🐱', phrase: 'C is for cat!' },
+  D: { word: 'dog', emoji: '🐶', phrase: 'D is for dog!' },
+  E: { word: 'elephant', emoji: '🐘', phrase: 'E is for elephant!' },
+  F: { word: 'frog', emoji: '🐸', phrase: 'F is for frog!' },
+  G: { word: 'grapes', emoji: '🍇', phrase: 'G is for grapes!' },
+  H: { word: 'hat', emoji: '🎩', phrase: 'H is for hat!' },
+  I: { word: 'igloo', emoji: '🧊', phrase: 'I is for igloo!' },
+  J: { word: 'jam', emoji: '🍓', phrase: 'J is for jam!' },
+  K: { word: 'kite', emoji: '🪁', phrase: 'K is for kite!' },
+  L: { word: 'lion', emoji: '🦁', phrase: 'L is for lion!' },
+  M: { word: 'moon', emoji: '🌙', phrase: 'M is for moon!' },
+  N: { word: 'nest', emoji: '🪺', phrase: 'N is for nest!' },
+  O: { word: 'ocean', emoji: '🌊', phrase: 'O is for ocean!' },
+  P: { word: 'panda', emoji: '🐼', phrase: 'P is for panda!' },
+  Q: { word: 'queen', emoji: '👑', phrase: 'Q is for queen!' },
+  R: { word: 'rainbow', emoji: '🌈', phrase: 'R is for rainbow!' },
+  S: { word: 'sun', emoji: '☀️', phrase: 'S is for sun!' },
+  T: { word: 'tree', emoji: '🌳', phrase: 'T is for tree!' },
+  U: { word: 'umbrella', emoji: '☂️', phrase: 'U is for umbrella!' },
+  V: { word: 'van', emoji: '🚐', phrase: 'V is for van!' },
+  W: { word: 'whale', emoji: '🐳', phrase: 'W is for whale!' },
+  X: { word: 'xylophone', emoji: '🎵', phrase: 'X is for xylophone!' },
+  Y: { word: 'yo-yo', emoji: '🪀', phrase: 'Y is for yo-yo!' },
+  Z: { word: 'zebra', emoji: '🦓', phrase: 'Z is for zebra!' },
+}
+
+// Words with a pre-generated `word_<word>.mp3` clip: YEAR2_WORDS plus every
+// PACKS word from WordMissingLetterGame. scripts/generate-voices.py reads both
+// sources, so re-run it (and update this list) if the word lists change.
+export const CLIP_WORDS = [
+  'apple', 'bag', 'balloon', 'banana', 'bath', 'bear', 'bed', 'bee', 'bell',
+  'berry', 'big', 'bird', 'book', 'box', 'bread', 'brush', 'bus', 'cake',
+  'carrot', 'cat', 'cheese', 'cherry', 'chick', 'clock', 'cloud', 'cookie',
+  'crayon', 'cup', 'desk', 'dog', 'duck', 'egg', 'feet', 'fish', 'flower',
+  'fox', 'frog', 'grapes', 'hat', 'hen', 'hop', 'horse', 'jam', 'leaf',
+  'lion', 'lunch', 'map', 'milk', 'moon', 'moth', 'ocean', 'paint', 'pen',
+  'pencil', 'pig', 'pizza', 'pool', 'rabbit', 'rain', 'rainbow', 'red',
+  'rock', 'ruler', 'run', 'school', 'scissors', 'seed', 'ship', 'shoe',
+  'shop', 'six', 'snail', 'snow', 'star', 'sun', 'tail', 'teeth', 'ten',
+  'three', 'thumb', 'top', 'tree', 'turtle', 'van', 'zoo', 'zip',
+]
+
+const CLIP_WORD_SET = new Set(CLIP_WORDS)
+
+// ---------------------------------------------------------------------------
 // Small utilities
 // ---------------------------------------------------------------------------
 
@@ -128,22 +186,288 @@ export function starsForMistakes(mistakes) {
 }
 
 // ---------------------------------------------------------------------------
-// Web Speech API (all calls guarded — safe when speech is unavailable)
+// Speech: pre-generated neural voice clips with an upgraded Web Speech
+// fallback. All calls are guarded — safe when speech/audio is unavailable.
 // ---------------------------------------------------------------------------
+
+const VOICE_PACK_KEY = 'letter_apps_voice_pack'
+const SPEECH_STYLE_KEY = 'letter_apps_speech_style'
+const VOICE_BASE_URL = `${import.meta.env.BASE_URL}audio/voice`
+
+export function getVoicePack() {
+  const id = loadJSON(VOICE_PACK_KEY, 'maisie')
+  return VOICE_PACKS.some((p) => p.id === id) ? id : 'maisie'
+}
+
+export function setVoicePack(id) {
+  const next = VOICE_PACKS.some((p) => p.id === id) ? id : 'maisie'
+  saveJSON(VOICE_PACK_KEY, next)
+  return next
+}
+
+export function getSpeechStyle() {
+  return loadJSON(SPEECH_STYLE_KEY, 'phonics') === 'letter' ? 'letter' : 'phonics'
+}
+
+export function setSpeechStyle(style) {
+  const next = style === 'letter' ? 'letter' : 'phonics'
+  saveJSON(SPEECH_STYLE_KEY, next)
+  return next
+}
 
 export function speechAvailable() {
   return typeof window !== 'undefined' && 'speechSynthesis' in window
 }
 
-export function speakText(text, { enabled = true, rate = 0.9, lang = 'en-US' } = {}) {
-  if (!enabled || !text || !speechAvailable()) return
+// --- Upgraded Web Speech fallback -------------------------------------------
+
+let voicesCache = []
+let voicesHooked = false
+
+function refreshVoices() {
   try {
+    const list = window.speechSynthesis?.getVoices?.()
+    if (Array.isArray(list) && list.length) voicesCache = list
+  } catch {}
+}
+
+function hookVoicesChanged() {
+  if (voicesHooked || !speechAvailable()) return
+  voicesHooked = true
+  refreshVoices()
+  try {
+    if (typeof window.speechSynthesis.addEventListener === 'function') {
+      window.speechSynthesis.addEventListener('voiceschanged', refreshVoices)
+    } else {
+      window.speechSynthesis.onvoiceschanged = refreshVoices
+    }
+  } catch {}
+}
+
+const QUALITY_HINTS = ['enhanced', 'premium', 'natural', 'neural', 'google', 'siri', 'apple']
+const FRIENDLY_NAMES = [
+  'serena', 'daniel', 'martha', 'kate', 'samantha', 'ava', 'allison',
+  'moira', 'karen', 'tessa', 'susan', 'victoria', 'kathy', 'george',
+]
+
+function scoreVoice(voice, lang) {
+  const voiceLang = String(voice?.lang || '').replace('_', '-').toLowerCase()
+  if (!voiceLang) return 0
+  const want = String(lang || 'en-GB').toLowerCase()
+  const wantBase = want.split('-')[0]
+  let score = 0
+  if (voiceLang === want) score += 100
+  else if (voiceLang.split('-')[0] === wantBase) score += 60
+  const name = `${voice?.name || ''} ${voice?.voiceURI || ''}`.toLowerCase()
+  if (QUALITY_HINTS.some((h) => name.includes(h))) score += 40
+  const friendlyIdx = FRIENDLY_NAMES.findIndex((n) => name.includes(n))
+  if (friendlyIdx !== -1) score += 30 - friendlyIdx
+  if (voice?.localService) score += 5
+  if (voice?.default) score += 2
+  return score
+}
+
+function pickBrowserVoice(lang) {
+  hookVoicesChanged()
+  refreshVoices()
+  let best = null
+  let bestScore = 0
+  for (const v of voicesCache) {
+    const s = scoreVoice(v, lang)
+    if (s > bestScore) {
+      bestScore = s
+      best = v
+    }
+  }
+  return best
+}
+
+// Bare single letters confuse speech engines ("A" -> "uh"); nudge them.
+function pronounceableText(text) {
+  const t = String(text).trim()
+  if (/^a$/i.test(t)) return 'Ay'
+  if (/^i$/i.test(t)) return 'Eye'
+  return String(text)
+}
+
+export function speakBrowser(text, { lang = 'en-GB', rate = 0.88, pitch = 1.05 } = {}) {
+  if (!text || !speechAvailable()) return
+  try {
+    hookVoicesChanged()
     window.speechSynthesis.cancel()
-    const u = new SpeechSynthesisUtterance(String(text))
-    u.rate = rate
+    const u = new SpeechSynthesisUtterance(pronounceableText(text))
+    const voice = pickBrowserVoice(lang)
+    if (voice) u.voice = voice
     u.lang = lang
+    u.rate = rate
+    u.pitch = pitch
     window.speechSynthesis.speak(u)
   } catch {}
+}
+
+// --- Neural clip playback -----------------------------------------------------
+
+let activeAudio = null
+let pendingDelayTimer = null
+
+export function stopSpeech() {
+  if (pendingDelayTimer) {
+    clearTimeout(pendingDelayTimer)
+    pendingDelayTimer = null
+  }
+  if (activeAudio) {
+    try {
+      activeAudio.pause()
+      activeAudio.currentTime = 0
+    } catch {}
+    activeAudio = null
+  }
+  try {
+    window.speechSynthesis?.cancel()
+  } catch {}
+}
+
+function voicePackLang(voiceId) {
+  return VOICE_PACKS.find((p) => p.id === voiceId)?.lang || 'en-GB'
+}
+
+function playClip(voiceId, clipName, { delayMs = 0, onFallback } = {}) {
+  if (typeof window === 'undefined' || typeof Audio !== 'function') {
+    onFallback?.()
+    return
+  }
+  const start = () => {
+    pendingDelayTimer = null
+    const audio = new Audio(`${VOICE_BASE_URL}/${voiceId}/${clipName}.mp3`)
+    activeAudio = audio
+    audio.addEventListener('error', () => {
+      // Clip missing or undecodable -> fall back cleanly to the browser voice.
+      if (activeAudio !== audio) return
+      activeAudio = null
+      onFallback?.()
+    }, { once: true })
+    audio.addEventListener('ended', () => {
+      if (activeAudio === audio) activeAudio = null
+    }, { once: true })
+    try {
+      const p = audio.play()
+      // Mobile/Safari autoplay policies may reject; never surface that.
+      if (p && typeof p.catch === 'function') p.catch(() => {})
+    } catch {}
+  }
+  if (delayMs > 0) {
+    pendingDelayTimer = setTimeout(start, delayMs)
+  } else {
+    start()
+  }
+}
+
+function speakWithPack(clipName, fallbackText, { enabled = true, delayMs = 0, rate } = {}) {
+  if (!enabled || !fallbackText || isMuted()) return
+  const voiceId = getVoicePack()
+  const lang = voicePackLang(voiceId)
+  stopSpeech()
+  if (!clipName || voiceId === 'browser') {
+    if (delayMs > 0) {
+      pendingDelayTimer = setTimeout(() => {
+        pendingDelayTimer = null
+        speakBrowser(fallbackText, { lang, rate })
+      }, delayMs)
+    } else {
+      speakBrowser(fallbackText, { lang, rate })
+    }
+    return
+  }
+  playClip(voiceId, clipName, {
+    delayMs,
+    onFallback: () => speakBrowser(fallbackText, { lang, rate }),
+  })
+}
+
+// --- Friendly helpers -----------------------------------------------------------
+
+export function speakLetter(ch, { enabled = true, style, delayMs = 0 } = {}) {
+  const letter = String(ch || '').trim().charAt(0).toUpperCase()
+  if (!/^[A-Z]$/.test(letter)) return
+  const usePhonics = (style || getSpeechStyle()) === 'phonics'
+  const key = letter.toLowerCase()
+  const fallback = usePhonics ? PHONICS_MAP[letter]?.phrase || letter : letter
+  speakWithPack(usePhonics ? `phonics_${key}` : `letter_${key}`, fallback, { enabled, delayMs })
+}
+
+export function speakWord(word, { enabled = true, delayMs = 0 } = {}) {
+  const w = String(word || '').trim().toLowerCase()
+  if (!w) return
+  const clip = CLIP_WORD_SET.has(w) ? `word_${w}` : null
+  speakWithPack(clip, w, { enabled, delayMs })
+}
+
+export function speakPraise(textOrIndex = 0, { enabled = true, delayMs = 0 } = {}) {
+  let clip = null
+  let text = ''
+  if (typeof textOrIndex === 'number' && Number.isFinite(textOrIndex)) {
+    const i = Math.abs(Math.floor(textOrIndex)) % PRAISES.length
+    clip = `praise_${i}`
+    text = PRAISES[i]
+  } else {
+    const t = String(textOrIndex || '').trim()
+    if (!t) return
+    const idx = PRAISES.findIndex((p) => p.toLowerCase() === t.toLowerCase())
+    if (idx !== -1) {
+      clip = `praise_${idx}`
+      text = PRAISES[idx]
+    } else if (/new best time/i.test(t)) {
+      clip = 'praise_best'
+      text = 'New best time! Amazing!'
+    } else {
+      text = t
+    }
+  }
+  speakWithPack(clip, text, { enabled, delayMs })
+}
+
+export const SPEECH_CUES = {
+  watch: 'Watch how to draw!',
+  start: 'Start at the blue dot!',
+  try: 'Nice try! Follow the blue dot.',
+  new_word: "Let's write a new word!",
+}
+
+export function speakCue(cueId, { enabled = true, delayMs = 0 } = {}) {
+  const key = String(cueId || '').toLowerCase()
+  const text = SPEECH_CUES[key]
+  if (!text) return
+  speakWithPack(`cue_${key}`, text, { enabled, delayMs })
+}
+
+// Backwards-compatible entry point: routes known letters, words and praises
+// to the active neural voice pack, everything else to the browser voice.
+export function speakText(text, { enabled = true, rate = 0.9, lang, delayMs = 0 } = {}) {
+  if (!enabled || !text || isMuted()) return
+  const t = String(text).trim()
+  if (!t) return
+  if (/^[a-z]$/i.test(t)) {
+    speakLetter(t, { enabled, delayMs })
+    return
+  }
+  const lower = t.toLowerCase()
+  if (CLIP_WORD_SET.has(lower)) {
+    speakWord(lower, { enabled, delayMs })
+    return
+  }
+  if (PRAISES.some((p) => p.toLowerCase() === lower) || /new best time/i.test(t)) {
+    speakPraise(t, { enabled, delayMs })
+    return
+  }
+  stopSpeech()
+  if (delayMs > 0) {
+    pendingDelayTimer = setTimeout(() => {
+      pendingDelayTimer = null
+      speakBrowser(t, { lang: lang || voicePackLang(getVoicePack()), rate })
+    }, delayMs)
+  } else {
+    speakBrowser(t, { lang: lang || voicePackLang(getVoicePack()), rate })
+  }
 }
 
 // ---------------------------------------------------------------------------

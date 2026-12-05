@@ -2,16 +2,21 @@
   import { onDestroy, onMount } from 'svelte'
   import {
     LETTER_ART_URL,
+    VOICE_PACKS,
     burstConfetti,
+    getVoicePack,
     isMuted,
     loadJSON,
     playChime,
     randInt,
     saveJSON,
     setMuted,
+    setVoicePack,
     shuffle,
-    speakText,
-    speechAvailable,
+    speakLetter,
+    speakPraise,
+    speakWord,
+    stopSpeech,
   } from './letterHelpers.js'
 
   const SAVE_KEY = 'wml2_save'
@@ -100,6 +105,7 @@
   let sayWord = true
   let muted = false
   let artError = false
+  let voicePack = 'maisie'
   let advanceTimer = null
 
   $: correctLetter = word ? word[missingIndex] : ''
@@ -163,7 +169,7 @@
     choices = shuffle([...pool].slice(0, 4))
 
     if (sayWord) {
-      speakText(word)
+      speakWord(word)
     }
   }
 
@@ -183,8 +189,10 @@
       if (streak > 0 && streak % 5 === 0) {
         playChime('star')
         burstConfetti({ count: 46, spread: 260 })
-        speakText(`${streak} in a row! Amazing!`, { enabled: sayWord })
+        speakPraise('Wow, amazing!', { enabled: sayWord, delayMs: 220 })
         message = `${streak} in a row! ⭐`
+      } else {
+        speakLetter(correctLetter, { enabled: sayWord, style: 'letter', delayMs: 220 })
       }
       advanceTimer = setTimeout(() => newRound(), 950)
     } else {
@@ -204,11 +212,16 @@
     lockedChoices = [...lockedChoices, ...shuffle(wrongs).slice(0, 2)]
     message = 'Listen carefully! 👂'
     messageKind = ''
-    speakText(word)
+    speakWord(word, { enabled: true })
   }
 
   function sayTheWord() {
-    speakText(word)
+    speakWord(word, { enabled: true })
+  }
+
+  function changeVoice() {
+    voicePack = setVoicePack(voicePack)
+    speakWord(word, { enabled: true })
   }
 
   function choosePack(id) {
@@ -231,13 +244,12 @@
       if (typeof s.sayWord === 'boolean') sayWord = s.sayWord
     }
     muted = isMuted()
-    try {
-      if (speechAvailable()) window.speechSynthesis.getVoices()
-    } catch {}
+    voicePack = getVoicePack()
     newRound()
   })
 
   onDestroy(() => {
+    stopSpeech()
     if (advanceTimer) {
       clearTimeout(advanceTimer)
       advanceTimer = null
@@ -289,6 +301,14 @@
       <input type="checkbox" bind:checked={sayWord} on:change={saveState} />
       <span>Auto-say</span>
     </label>
+    <label class="check voice-pick">
+      <span>Voice</span>
+      <select bind:value={voicePack} on:change={changeVoice} aria-label="Choose a voice">
+        {#each VOICE_PACKS as p (p.id)}
+          <option value={p.id}>{p.icon} {p.label}</option>
+        {/each}
+      </select>
+    </label>
   </div>
 
   <div class="card">
@@ -326,7 +346,7 @@
     {/if}
 
     <div class="actions">
-      <button class="btn primary" on:click={sayTheWord} disabled={!word || !speechAvailable()}>
+      <button class="btn primary" on:click={sayTheWord} disabled={!word}>
         🔊 Say the word!
       </button>
       <button class="btn" on:click={hint} disabled={hintUsed || revealed}>
@@ -459,6 +479,16 @@
     font-weight: 700;
     font-size: .85rem;
     user-select: none;
+  }
+  .voice-pick select {
+    font-size: .85rem;
+    font-weight: 700;
+    padding: .2rem .35rem;
+    border-radius: .5rem;
+    border: 1px solid #e5e7eb;
+    background: #ffffff;
+    color: #111827;
+    max-width: 11rem;
   }
 
   .card {

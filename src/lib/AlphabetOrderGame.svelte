@@ -2,16 +2,22 @@
   import { onDestroy, onMount } from 'svelte'
   import {
     LETTER_ART_URL,
+    VOICE_PACKS,
     burstConfetti,
+    getVoicePack,
     isMuted,
     loadJSON,
     playChime,
     randInt,
+    randomPraise,
     saveJSON,
     setMuted,
+    setVoicePack,
     shuffle,
+    speakLetter,
+    speakPraise,
     speakText,
-    speechAvailable,
+    stopSpeech,
   } from './letterHelpers.js'
 
   const SAVE_KEY = 'abc2_save'
@@ -31,6 +37,7 @@
   let sayLetter = true
   let muted = false
   let artError = false
+  let voicePack = 'maisie'
 
   let tiles = []
   let expectedIndex = 0
@@ -120,7 +127,9 @@
     }
     resetTimer()
     mistakes = 0
-    if (isNeighbor) {
+    // Read `mode` directly: the `isNeighbor` reactive statement has not
+    // re-run yet when chooseMode() calls us synchronously after a switch.
+    if (mode === 'neighbor') {
       qIndex = 0
       newQuestion()
     } else {
@@ -166,10 +175,10 @@
     if (isBest) {
       playChime('star')
       message = `🏆 New best time: ${elapsed.toFixed(1)}s!`
-      speakText('New best time! Amazing!', { enabled: sayLetter })
+      speakPraise('New best time! Amazing!', { enabled: sayLetter, delayMs: 220 })
     } else {
       message = `${kindLabel} done in ${elapsed.toFixed(1)}s! 🎉`
-      speakText('Great job!', { enabled: sayLetter })
+      speakPraise(randomPraise(), { enabled: sayLetter, delayMs: 220 })
     }
     finishTimer = setTimeout(() => newRound(), 1800)
   }
@@ -183,7 +192,7 @@
     if (letter === expected) {
       picked = [...picked, letter]
       playChime('pop')
-      speakText(letter, { enabled: sayLetter })
+      speakLetter(letter, { enabled: sayLetter, style: 'letter' })
       expectedIndex += 1
       if (expectedIndex >= seq.length) {
         score += 1
@@ -207,7 +216,7 @@
       score += 1
       saveState()
       playChime('correct')
-      speakText(letter, { enabled: sayLetter })
+      speakLetter(letter, { enabled: sayLetter, style: 'letter' })
       burstConfetti({ count: 12, spread: 120 })
       qIndex += 1
       if (qIndex >= NEIGHBOR_QUESTIONS) {
@@ -230,6 +239,11 @@
     newRound()
   }
 
+  function changeVoice() {
+    voicePack = setVoicePack(voicePack)
+    speakLetter('A', { enabled: true, style: 'letter' })
+  }
+
   function toggleMute() {
     muted = setMuted(!muted)
   }
@@ -245,14 +259,13 @@
     const b = loadJSON(BEST_KEY, {})
     if (b && typeof b === 'object') bestMap = b
     muted = isMuted()
-    try {
-      if (speechAvailable()) window.speechSynthesis.getVoices()
-    } catch {}
+    voicePack = getVoicePack()
     newRound()
   })
 
   onDestroy(() => {
     stopTimer()
+    stopSpeech()
     if (finishTimer) {
       clearTimeout(finishTimer)
       finishTimer = null
@@ -312,6 +325,15 @@
       <label class="check">
         <input type="checkbox" bind:checked={sayLetter} on:change={saveState} />
         <span>🔈 Say letters</span>
+      </label>
+
+      <label class="check voice-pick">
+        <span>Voice</span>
+        <select bind:value={voicePack} on:change={changeVoice} aria-label="Choose a voice">
+          {#each VOICE_PACKS as p (p.id)}
+            <option value={p.id}>{p.icon} {p.label}</option>
+          {/each}
+        </select>
       </label>
 
       <button class="icon-btn" on:click={toggleMute} aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}>
@@ -517,6 +539,16 @@
     font-weight: 700;
     font-size: .9rem;
     user-select: none;
+  }
+  .voice-pick select {
+    font-size: .9rem;
+    font-weight: 700;
+    padding: .25rem .4rem;
+    border-radius: .5rem;
+    border: 1px solid #e5e7eb;
+    background: #ffffff;
+    color: #111827;
+    max-width: 11rem;
   }
   .icon-btn {
     padding: .4rem .65rem;

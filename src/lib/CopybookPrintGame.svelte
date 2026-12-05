@@ -3,11 +3,15 @@
   import {
     LETTER_ART_URL,
     LOWER_STROKES,
+    PHONICS_MAP,
     UPPER_STROKES,
+    VOICE_PACKS,
     YEAR2_WORDS,
     arrowPath,
     burstConfetti,
     endPoint,
+    getSpeechStyle,
+    getVoicePack,
     isMuted,
     loadJSON,
     playChime,
@@ -17,9 +21,14 @@
     randomPraise,
     saveJSON,
     setMuted,
-    speakText,
-    speechAvailable,
+    setSpeechStyle,
+    setVoicePack,
+    speakCue,
+    speakLetter,
+    speakPraise,
+    speakWord,
     starsForMistakes,
+    stopSpeech,
     strokePath,
     svgPointFromEvent,
     trailPath,
@@ -50,6 +59,9 @@
   let tolerance = 16
   let muted = false
   let artError = false
+  let voicePack = 'maisie'
+  let speechStyle = 'phonics'
+  let lastCueAt = 0
 
   let starsMap = {}
 
@@ -85,6 +97,7 @@
   let cancelSmallDemo = null
   let demoTimer = null
   let advanceTimer = null
+  let speakTimer = null
 
   $: capStrokes = UPPER_STROKES[letterCap]?.strokes || []
   $: smallStrokes = LOWER_STROKES[letterSmall]?.strokes || []
@@ -123,9 +136,10 @@
     smallDemoIdx = -1
   }
 
-  function watchDemo() {
+  function watchDemo({ announce = false } = {}) {
     stopDemos()
     message = 'Watch how to draw! 👀'
+    if (announce) speakCue('watch', { enabled: sayLetter })
     if (showCap && capStrokes.length) {
       cancelCapDemo = playStrokeDemo(
         capStrokes,
@@ -193,6 +207,38 @@
       : 'Trace both letters: start at the blue dot.'
   }
 
+  function cue(id, minGapMs = 3000) {
+    const now = Date.now()
+    if (now - lastCueAt < minGapMs) return
+    lastCueAt = now
+    speakCue(id, { enabled: sayLetter })
+  }
+
+  function speakWordSoon(w, gapMs = 1600) {
+    if (speakTimer) clearTimeout(speakTimer)
+    speakTimer = setTimeout(() => {
+      speakTimer = null
+      speakWord(w, { enabled: sayLetter })
+    }, gapMs)
+  }
+
+  function changeVoice() {
+    voicePack = setVoicePack(voicePack)
+    if (isWord) speakWord(word, { enabled: true })
+    else speakLetter(letterCap, { enabled: true })
+  }
+
+  function changeStyle(style) {
+    if (style === speechStyle) return
+    speechStyle = setSpeechStyle(style)
+    speakLetter(letterCap, { enabled: true, style: speechStyle })
+  }
+
+  function hearIt() {
+    if (isWord) speakWord(word, { enabled: true })
+    else speakLetter(letterCap, { enabled: true })
+  }
+
   function selectLetter(ch, { demo = true, speak = true } = {}) {
     const cap = String(ch).toUpperCase()
     if (!UPPER_STROKES[cap]) return
@@ -203,7 +249,7 @@
     letterCap = cap
     letterSmall = cap.toLowerCase()
     resetLetterState()
-    if (speak) speakText(cap, { enabled: sayLetter })
+    if (speak) speakLetter(cap, { enabled: sayLetter })
     if (demo) scheduleDemo()
     else stopDemos()
   }
@@ -213,7 +259,8 @@
     word = pool[Math.floor(Math.random() * pool.length)] || YEAR2_WORDS[0]
     wordIndex = 0
     selectLetter(word[0], { speak: false })
-    speakText(word, { enabled: sayLetter })
+    speakCue('new_word', { enabled: sayLetter })
+    speakWordSoon(word)
   }
 
   function chooseMode(id) {
@@ -307,6 +354,7 @@
       if (side === 'cap') capDrawing = false
       else smallDrawing = false
       message = side === 'cap' ? 'Capital: start at the blue dot! 🔵' : 'Small letter: start at the blue dot! 🔵'
+      cue('start')
       return
     }
 
@@ -361,6 +409,7 @@
       mistakes += 1
       playChime('wrong')
       message = `${label}: try again — stay on the line. You can do it!`
+      cue('try')
       return
     }
     if (lastT < 0.92) {
@@ -432,18 +481,18 @@
         playChime('star')
         burstConfetti({ count: 50, spread: 260 })
         message = `You wrote "${word}"! 🎉`
-        speakText(`You wrote ${word}! ${randomPraise()}`, { enabled: sayLetter })
+        speakPraise(randomPraise(), { enabled: sayLetter, delayMs: 220 })
         advanceTimer = setTimeout(() => newWord(), 1900)
         return
       }
       message = 'Nice! Next letter…'
-      speakText(randomPraise(), { enabled: sayLetter })
+      speakPraise(randomPraise(), { enabled: sayLetter, delayMs: 220 })
       advanceTimer = setTimeout(() => selectLetter(word[wordIndex], { speak: false }), 750)
       return
     }
 
     message = `${randomPraise()} ${letterCap}${letterSmall} complete! ${'⭐'.repeat(earned)}`
-    speakText(randomPraise(), { enabled: sayLetter })
+    speakPraise(randomPraise(), { enabled: sayLetter, delayMs: 220 })
     advanceTimer = setTimeout(() => {
       const idx = LETTER_KEYS.indexOf(letterCap)
       selectLetter(LETTER_KEYS[(idx + 1) % LETTER_KEYS.length])
@@ -473,18 +522,22 @@
     const st = loadJSON(STARS_KEY, {})
     if (st && typeof st === 'object') starsMap = st
     muted = isMuted()
-    try {
-      if (speechAvailable()) window.speechSynthesis.getVoices()
-    } catch {}
+    voicePack = getVoicePack()
+    speechStyle = getSpeechStyle()
     if (mode === 'word') newWord()
     else selectLetter('A')
   })
 
   onDestroy(() => {
     stopDemos()
+    stopSpeech()
     if (advanceTimer) {
       clearTimeout(advanceTimer)
       advanceTimer = null
+    }
+    if (speakTimer) {
+      clearTimeout(speakTimer)
+      speakTimer = null
     }
   })
 </script>
@@ -524,14 +577,15 @@
 
   <section class="panel">
     <div class="controls">
-      <button class="btn primary" on:click={watchDemo}>👀 Watch how to draw!</button>
+      <button class="btn primary" on:click={() => watchDemo({ announce: true })}>👀 Watch how to draw!</button>
+      <button class="btn" on:click={hearIt}>🔊 Hear it</button>
       <button class="btn" on:click={restartLetter}>🔁 Restart</button>
       {#if isWord}
         <button class="btn" on:click={newWord}>🔄 New word</button>
       {/if}
       <label class="check">
         <input type="checkbox" bind:checked={sayLetter} on:change={saveSettings} />
-        <span>🔈 Voice</span>
+        <span>🔈 Auto voice</span>
       </label>
       <label class="control">
         <span>Difficulty</span>
@@ -544,6 +598,33 @@
       <button class="icon-btn" on:click={toggleMute} aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}>
         {muted ? '🔇' : '🔊'}
       </button>
+    </div>
+
+    <div class="voice-row">
+      <label class="control">
+        <span>Voice</span>
+        <select bind:value={voicePack} on:change={changeVoice} aria-label="Choose a voice">
+          {#each VOICE_PACKS as p (p.id)}
+            <option value={p.id}>{p.icon} {p.label}</option>
+          {/each}
+        </select>
+      </label>
+      <div class="style-toggle" role="group" aria-label="Speech style">
+        <button
+          class="style-btn"
+          class:active={speechStyle === 'phonics'}
+          on:click={() => changeStyle('phonics')}
+        >
+          🍎 A is for apple
+        </button>
+        <button
+          class="style-btn"
+          class:active={speechStyle === 'letter'}
+          on:click={() => changeStyle('letter')}
+        >
+          🔤 Letter A
+        </button>
+      </div>
     </div>
 
     <div class="status" aria-live="polite">
@@ -574,6 +655,11 @@
         </div>
       </div>
       <div class="msg" class:bad={capBad || smallBad}>{message}</div>
+      {#if !isWord && PHONICS_MAP[letterCap]}
+        <div class="phonics-badge">
+          {PHONICS_MAP[letterCap].emoji} {PHONICS_MAP[letterCap].phrase}
+        </div>
+      {/if}
     </div>
   </section>
 
@@ -899,6 +985,48 @@
     background: #ffffff;
     font-size: 1rem;
     cursor: pointer;
+  }
+
+  .voice-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    justify-content: center;
+    align-items: end;
+  }
+  .style-toggle {
+    display: inline-flex;
+    gap: .25rem;
+    padding: .2rem;
+    border-radius: .8rem;
+    border: 1px solid #e5e7eb;
+    background: #f9fafb;
+  }
+  .style-btn {
+    padding: .35rem .65rem;
+    border-radius: .6rem;
+    border: 2px solid transparent;
+    background: transparent;
+    color: #374151;
+    font-weight: 800;
+    font-size: .85rem;
+    cursor: pointer;
+    transition: background .15s ease, border-color .15s ease;
+  }
+  .style-btn.active {
+    background: #ffffff;
+    border-color: #f59e0b;
+    color: #b45309;
+  }
+  .phonics-badge {
+    justify-self: center;
+    padding: .35rem .9rem;
+    border-radius: 999px;
+    border: 2px solid #fcd34d;
+    background: #fffbeb;
+    color: #92400e;
+    font-weight: 900;
+    font-size: 1rem;
   }
 
   .status {

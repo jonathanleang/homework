@@ -160,6 +160,11 @@
           <h2>Tic Tac Toe</h2>
           <p>Get 3 in a row</p>
         </button>
+        <a class="card" href="./editbird/">
+          <img src={`${base}editbird/index.icon.png`} alt="" class="thumb editbird-thumb" />
+          <h2>EditBird</h2>
+          <p>Play and build bird levels</p>
+        </a>
       </div>
     </section>
   {:else if view === 'find'}
@@ -380,6 +385,8 @@
     justify-items: center;
     transition: transform .12s ease, border-color .2s ease, background .2s ease;
     cursor: pointer;
+    text-decoration: none;
+    color: inherit;
   }
   .card h2 {
     font-size: clamp(1rem, 1.2vw + .9rem, 1.25rem);
@@ -533,6 +540,14 @@
     font-weight: 900;
     color: white;
     line-height: 1;
+  }
+  .editbird-thumb {
+    border-radius: 18px;
+    border: 3px solid #111827;
+    background: #77d5f7;
+    object-fit: cover;
+    image-rendering: pixelated;
+    box-sizing: border-box;
   }
   .stats {
     display: flex;

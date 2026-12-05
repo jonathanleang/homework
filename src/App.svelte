@@ -16,6 +16,7 @@
   import DiggingGame from './lib/DiggingGame.svelte'
   import TicTacToeGame from './lib/TicTacToeGame.svelte'
   import FindStarGame from './lib/FindStarGame.svelte'
+  import EditDashGame from './lib/EditDashGame.svelte'
   const base = import.meta.env.BASE_URL
 
   let view = 'menu'
@@ -42,6 +43,7 @@
 
   const gameItems = [
     { view: 'editbird', href: './editbird/', title: 'EditBird 2', desc: 'Play and build bird levels', art: 'editbird/index.icon.png', emoji: '🐦', accent: '#38bdf8' },
+    { view: 'editdash', title: 'EditDash', desc: 'Draw heroes & dash stages!', art: 'art/art-editdash.png', emoji: '⚡', accent: '#f97316' },
     { view: 'find', title: 'Find the Star', desc: 'Tap the star in the grid', art: 'art/art-arcade.png', emoji: '⭐', accent: '#eab308' },
     { view: 'wheel', title: 'Spin the Wheel', desc: 'Set numbers and spin', art: 'art/art-arcade.png', emoji: '🎡', accent: '#ec4899' },
     { view: 'memory', title: 'Memory Cards', desc: 'Match the animals', art: 'art/art-memory.png', emoji: '🃏', accent: '#10b981' },
@@ -292,6 +294,8 @@
         </nav>
         {#if view === 'find'}
           <FindStarGame />
+        {:else if view === 'editdash'}
+          <EditDashGame />
         {:else if view === 'wheel'}
           <header class="page-head">
             <h1>Spin the Wheel</h1>

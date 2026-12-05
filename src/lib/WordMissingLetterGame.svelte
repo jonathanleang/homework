@@ -18,6 +18,7 @@
     speakWord,
     stopSpeech,
   } from './letterHelpers.js'
+  import { awardStars } from './starBank.js'
 
   const SAVE_KEY = 'wml2_save'
   const DIGRAPHS = ['sh', 'ch', 'th', 'ai', 'ee', 'oo']
@@ -187,11 +188,13 @@
       messageKind = 'ok'
       burstConfetti({ count: 18 })
       if (streak > 0 && streak % 5 === 0) {
+        awardStars(3, 'Word Detective Goal')
         playChime('star')
         burstConfetti({ count: 46, spread: 260 })
         speakPraise('Wow, amazing!', { enabled: sayWord, delayMs: 220 })
         message = `${streak} in a row! ⭐`
       } else {
+        awardStars(1, 'Word Detective')
         speakLetter(correctLetter, { enabled: sayWord, style: 'letter', delayMs: 220 })
       }
       advanceTimer = setTimeout(() => newRound(), 950)

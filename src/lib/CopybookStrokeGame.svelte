@@ -32,6 +32,7 @@
     svgPointFromEvent,
     trailPath,
   } from './letterHelpers.js'
+  import { awardStars } from './starBank.js'
 
   const SETTINGS_KEY = 'cs2_settings'
   const STARS_KEY = 'cs2_stars'
@@ -330,6 +331,7 @@
     if (mode === 'word') {
       wordIndex += 1
       if (wordIndex >= word.length) {
+        awardStars(3, 'Copybook Letters Goal')
         playChime('star')
         burstConfetti({ count: 50, spread: 260 })
         message = `You wrote "${word}"! 🎉`
@@ -337,12 +339,14 @@
         advanceTimer = setTimeout(() => newWord(), 1900)
         return
       }
+      awardStars(1, 'Copybook Letters')
       message = `Nice! Next letter…`
       speakPraise(randomPraise(), { enabled: sayLetter, delayMs: 220 })
       advanceTimer = setTimeout(() => selectLetter(word[wordIndex], { speak: false }), 750)
       return
     }
 
+    awardStars(1, 'Copybook Letters')
     message = `${randomPraise()} Letter ${letterStarKey} complete! ${'⭐'.repeat(earned)}`
     speakPraise(randomPraise(), { enabled: sayLetter, delayMs: 220 })
     advanceTimer = setTimeout(() => {

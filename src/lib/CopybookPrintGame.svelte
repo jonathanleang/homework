@@ -35,6 +35,7 @@
     waypointTsForPoly,
     waypointsForPoly,
   } from './letterHelpers.js'
+  import { awardStars } from './starBank.js'
 
   const SETTINGS_KEY = 'cp2_settings'
   const STARS_KEY = 'cp2_stars'
@@ -478,6 +479,7 @@
     if (mode === 'word') {
       wordIndex += 1
       if (wordIndex >= word.length) {
+        awardStars(3, 'Print Copybook Goal')
         playChime('star')
         burstConfetti({ count: 50, spread: 260 })
         message = `You wrote "${word}"! 🎉`
@@ -485,12 +487,14 @@
         advanceTimer = setTimeout(() => newWord(), 1900)
         return
       }
+      awardStars(1, 'Print Copybook')
       message = 'Nice! Next letter…'
       speakPraise(randomPraise(), { enabled: sayLetter, delayMs: 220 })
       advanceTimer = setTimeout(() => selectLetter(word[wordIndex], { speak: false }), 750)
       return
     }
 
+    awardStars(1, 'Print Copybook')
     message = `${randomPraise()} ${letterCap}${letterSmall} complete! ${'⭐'.repeat(earned)}`
     speakPraise(randomPraise(), { enabled: sayLetter, delayMs: 220 })
     advanceTimer = setTimeout(() => {

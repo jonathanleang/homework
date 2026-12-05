@@ -19,6 +19,7 @@
     speakText,
     stopSpeech,
   } from './letterHelpers.js'
+  import { awardStars } from './starBank.js'
 
   const SAVE_KEY = 'abc2_save'
   const BEST_KEY = 'abc2_best'
@@ -170,6 +171,11 @@
   function finishSet(kindLabel) {
     stopTimer()
     const isBest = checkBest()
+    if (isNeighbor || length >= 10) {
+      awardStars(3, 'ABC Order Goal')
+    } else {
+      awardStars(1, 'ABC Order')
+    }
     playChime('win')
     burstConfetti({ count: 40, spread: 250 })
     if (isBest) {
@@ -222,6 +228,7 @@
       if (qIndex >= NEIGHBOR_QUESTIONS) {
         finishSet('Set')
       } else {
+        awardStars(1, 'ABC Order')
         message = 'Yes! Next one…'
         finishTimer = setTimeout(() => newQuestion(), 550)
       }

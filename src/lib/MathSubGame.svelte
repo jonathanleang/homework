@@ -12,6 +12,7 @@
     praise,
     gentle,
   } from './mathFeedback.js'
+  import { awardStars } from './starBank.js'
 
   const base = import.meta.env.BASE_URL
   const HISTORY_KEY = 'sub_history'
@@ -230,6 +231,7 @@
         levelComplete()
         return
       }
+      awardStars(1, 'Minus')
       saveAll()
       startAutoNext()
     } else {
@@ -249,6 +251,7 @@
     trophies += 1
     celebrating = true
     clearTimer()
+    awardStars(3, 'Minus Goal')
     confettiBurst(160)
     sfx.levelUp()
     mascotLine = 'HOORAY! Level complete! 🏆'

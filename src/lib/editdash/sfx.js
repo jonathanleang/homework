@@ -102,6 +102,27 @@ class DashAudio {
         this._tone(783.99, 783.99, 0.11, 'square', 0.11, 0.22)
         this._tone(1046.5, 1046.5, 0.32, 'triangle', 0.16, 0.33)
         break
+      case 'portal_ship':
+        this._tone(330, 880, 0.18, 'sawtooth', 0.11, 0)
+        this._tone(550, 1240, 0.16, 'triangle', 0.13, 0.04)
+        break
+      case 'portal_cube':
+        this._tone(760, 440, 0.14, 'square', 0.11, 0)
+        this._tone(520, 660, 0.12, 'triangle', 0.12, 0.05)
+        break
+      case 'portal_grav':
+        this._tone(260, 960, 0.22, 'sine', 0.15, 0)
+        this._tone(960, 480, 0.18, 'triangle', 0.11, 0.07)
+        break
+      case 'checkpoint':
+        this._tone(587.33, 587.33, 0.07, 'triangle', 0.12, 0)
+        this._tone(880, 880, 0.12, 'triangle', 0.13, 0.06)
+        break
+      case 'magic':
+        this._tone(523.25, 783.99, 0.09, 'sine', 0.12, 0)
+        this._tone(659.25, 1046.5, 0.1, 'triangle', 0.12, 0.06)
+        this._tone(783.99, 1318.5, 0.16, 'sine', 0.13, 0.12)
+        break
       default:
         break
     }

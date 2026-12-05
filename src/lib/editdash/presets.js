@@ -1,6 +1,6 @@
 /**
- * 8 premade 12x12 pixel heroes and 7 premade horizontal stages with
- * programmatically verified winning replayTicks.
+ * 8 base premade 12x12 pixel heroes (+ unlockable Rainbow Star reward hero)
+ * and 9 premade horizontal stages with programmatically verified winning replayTicks.
  */
 
 export const HERO_SIZE = 12
@@ -190,6 +190,34 @@ export const PRESET_HEROES = [
     ]),
   },
 ]
+
+export const RAINBOW_STAR_HERO = {
+  id: 'rainbowstar',
+  name: 'Rainbow Star',
+  rewardId: 'rainbow_hero',
+  grid: gridFromRows([
+    '.....RR.....',
+    '....ROOR....',
+    '....OYYO....',
+    '.RROYYYYORR.',
+    'ROYYKYYKYYOR',
+    '.GGYKYYKYGG.',
+    '..CCYYYYCC..',
+    '..BBWWWWBB..',
+    '.PPPMMMMPPP.',
+    '.PPM....MPP.',
+    '.PP......PP.',
+    '............',
+  ]),
+}
+
+export function getAvailablePresetHeroes(unlockedRewards = []) {
+  const list = [...PRESET_HEROES]
+  if (Array.isArray(unlockedRewards) && unlockedRewards.includes('rainbow_hero')) {
+    list.push(RAINBOW_STAR_HERO)
+  }
+  return list
+}
 
 // Stage builder helpers to keep stage definitions concise & readable
 function addBlocks(tiles, colStart, colEnd, rowStart, rowEnd, colorIdx) {
@@ -463,6 +491,99 @@ function buildNeonDash() {
   }
 }
 
+function buildSkyShip() {
+  const tiles = []
+  // Cube warm-up: hop over sunny spike & crayon step into Ship portal
+  addSpikes(tiles, [9], 0, 1)
+  addBlocks(tiles, 14, 16, 0, 0, 4)
+  // Enter Ship / Jetpack mode!
+  tiles.push([20, 1, 'ship', 7])
+
+  // Floating sky ring #1 (upper arch + floor pillar) with Star #1 centered
+  addBlocks(tiles, 28, 30, 0, 2, 2)
+  addBlocks(tiles, 28, 30, 8, 9, 2)
+  tiles.push([29, 5, 'star', 4])
+
+  // Floating sky ring #2 (higher gate)
+  addBlocks(tiles, 38, 40, 0, 3, 6)
+  addBlocks(tiles, 38, 40, 9, 10, 6)
+
+  // Floating sky ring #3 (dip low under cloud island) with Star #2
+  addBlocks(tiles, 48, 51, 6, 8, 4)
+  addSpikes(tiles, [49, 50], 0, 1)
+  tiles.push([50, 3, 'star', 4])
+
+  // Floating sky ring #4 (soar high past green pillars) with Star #3
+  addBlocks(tiles, 59, 61, 0, 4, 3)
+  addBlocks(tiles, 59, 61, 10, 11, 3)
+  tiles.push([60, 7, 'star', 4])
+
+  // Switch cleanly back to Cube mode for a celebratory finish!
+  tiles.push([68, 2, 'cube', 3])
+  addSpikes(tiles, [74], 0, 1)
+  tiles.push([78, 0, 'pad', 4])
+  tiles.push([84, 0, 'goal', 5])
+
+  return {
+    id: 'preset-sky-ship',
+    name: 'Sky Ship',
+    author: 'EditDash',
+    difficulty: 'Medium',
+    theme: 'sunny',
+    length: 90,
+    goalCol: 84,
+    settings: { speed: 5, gravity: 5, jump: 5 },
+    tiles,
+    replayTicks: [[30, 1], [57, 1], [95, 29], [152, 17], [183, 8], [200, 8], [232, 24], [267, 29], [372, 1]],
+  }
+}
+
+function buildUpsideDown() {
+  const tiles = []
+  // Neon Cube start
+  addSpikes(tiles, [9], 0, 7)
+  addBlocks(tiles, 13, 15, 0, 0, 6)
+
+  // Flip gravity UP onto the safe neon ceiling (y = 11)!
+  tiles.push([19, 1, 'grav_up', 4])
+
+  // Upside-down ceiling sprint: jump DOWN over ceiling spikes!
+  addSpikes(tiles, [27], 11, 7, 'spike_down')
+  tiles.push([29, 9, 'star', 4])
+  addBlocks(tiles, 33, 35, 11, 11, 10)
+  addSpikes(tiles, [39], 11, 7, 'spike_down')
+
+  // Flip gravity DOWN back to normal floor
+  tiles.push([44, 10, 'grav_down', 6])
+
+  // Normal-gravity neon orb hop capturing Star #2
+  addSpikes(tiles, [51, 52, 53, 54], 0, 7)
+  tiles.push([52, 2, 'orb', 6])
+  tiles.push([55, 4, 'star', 4])
+
+  // Ship portal finale!
+  tiles.push([60, 1, 'ship', 7])
+  addBlocks(tiles, 68, 70, 0, 3, 10)
+  addBlocks(tiles, 68, 70, 9, 10, 10)
+  tiles.push([69, 6, 'star', 4])
+  addBlocks(tiles, 77, 79, 5, 7, 6)
+  addSpikes(tiles, [78], 0, 7)
+  tiles.push([87, 0, 'goal', 5])
+
+  return {
+    id: 'preset-upside-down',
+    name: 'Upside Down',
+    author: 'EditDash',
+    difficulty: 'Hard',
+    theme: 'neon',
+    length: 94,
+    goalCol: 87,
+    settings: { speed: 5, gravity: 5, jump: 5 },
+    tiles,
+    replayTicks: [[33, 1], [54, 1], [128, 1], [158, 1], [188, 1], [253, 1], [266, 1], [306, 34], [368, 1], [385, 25], [422, 14], [450, 3]],
+  }
+}
+
 export const PRESET_STAGES = [
   buildSunnyHop(),
   buildCrayonSteps(),
@@ -471,6 +592,8 @@ export const PRESET_STAGES = [
   buildCandyCastle(),
   buildEditBirdTribute(),
   buildNeonDash(),
+  buildSkyShip(),
+  buildUpsideDown(),
 ]
 
 export function createBlankStage(author = 'Builder') {

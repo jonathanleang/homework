@@ -7,6 +7,14 @@ import { CLOUD, CLOUD_SMALL, CACTUS, drawPixelArt, sizeOfPixelArt } from './pixe
 
 export const THEME_ORDER = ['sunny', 'sunset', 'candy', 'forest', 'neon']
 
+export function getAvailableThemeOrder(unlockedRewards = []) {
+  const list = [...THEME_ORDER]
+  if (Array.isArray(unlockedRewards) && unlockedRewards.includes('galaxy_theme')) {
+    list.push('galaxy')
+  }
+  return list
+}
+
 export const THEMES = {
   sunny: {
     id: 'sunny',
@@ -93,6 +101,25 @@ export const THEMES = {
     cactusLight: '#f472b6',
     stars: true,
   },
+  galaxy: {
+    id: 'galaxy',
+    name: 'Galaxy',
+    sky: '#09031c',
+    skyBottom: '#351264',
+    hillFar: '#2a0f52',
+    hillNear: '#4c1d95',
+    grassTop: '#ff6ea8',
+    grass: '#1e103d',
+    grassStripe: '#5b21b6',
+    soil: '#0b041c',
+    cloud: '#7c3aed',
+    cloudShade: '#4c1d95',
+    cactusMain: '#f472b6',
+    cactusLight: '#38bdf8',
+    stars: true,
+    nebula: true,
+    rewardId: 'galaxy_theme',
+  },
 }
 
 // Deterministic seeded clouds mirroring scenery.gd (seed = 7)
@@ -161,14 +188,38 @@ export function drawScenery(ctx, width, height, groundY, scrollPx = 0, timeSec =
     ctx.fillRect(0, 0, width, groundY + 1)
   }
 
-  // Twinkling pixel stars for Neon theme
+  // Twinkling pixel stars for Neon & Galaxy themes
   if (theme.stars) {
-    for (const s of NIGHT_STARS) {
+    if (theme.nebula) {
+      // Cosmic nebula ribbons for unlocked Galaxy theme
+      const nebColors = ['rgba(236, 72, 153, 0.16)', 'rgba(56, 189, 248, 0.15)', 'rgba(168, 85, 247, 0.18)']
+      for (let i = 0; i < 3; i++) {
+        const nx = fposmod(width * (0.2 + i * 0.34) - scrollPx * 0.04, width + 180) - 90
+        const ny = groundY * (0.22 + i * 0.18)
+        ctx.fillStyle = nebColors[i]
+        ctx.beginPath()
+        ctx.ellipse(nx, ny, width * 0.24, groundY * 0.14, (i - 1) * 0.25, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+    const starColors = theme.nebula
+      ? ['#ffffff', '#fde047', '#38bdf8', '#f472b6', '#c084fc']
+      : ['#ffffff']
+    for (let idx = 0; idx < NIGHT_STARS.length; idx++) {
+      const s = NIGHT_STARS[idx]
       const alpha = 0.45 + 0.55 * Math.sin(timeSec * 3.0 + s.p)
-      ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`
+      ctx.save()
+      ctx.globalAlpha = alpha
+      ctx.fillStyle = starColors[idx % starColors.length]
       const sx = fposmod(s.x * width - scrollPx * 0.05, width)
       const sy = Math.round((s.y * groundY) / px) * px
       ctx.fillRect(sx, sy, px, px)
+      if (theme.nebula && idx % 3 === 0) {
+        // Little pixel twinkle cross
+        ctx.fillRect(sx - px, sy, px * 3, px * 0.5)
+        ctx.fillRect(sx, sy - px, px * 0.5, px * 3)
+      }
+      ctx.restore()
     }
   }
 

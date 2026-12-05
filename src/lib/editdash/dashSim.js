@@ -19,7 +19,26 @@ export const JUMP_TABLE = [0, 12.6, 13.4, 14.2, 15.0, 15.8, 16.7, 17.6, 18.6, 19
 export const PAD_BOOST = 1.38
 export const ORB_BOOST = 1.05
 
-export const TILE_TYPES = ['block', 'spike', 'spike_down', 'pad', 'orb', 'star', 'goal']
+// Ship / Jetpack physics constants (gentle, responsive feel for kids)
+export const SHIP_GRAVITY = 24.0
+export const SHIP_THRUST = 26.0
+export const SHIP_MAX_VY = 9.5
+
+export const TILE_TYPES = [
+  'block',
+  'spike',
+  'spike_down',
+  'pad',
+  'orb',
+  'star',
+  'goal',
+  'ship',
+  'cube',
+  'grav_up',
+  'grav_down',
+]
+
+export const PORTAL_TYPES = ['ship', 'cube', 'grav_up', 'grav_down']
 
 export function clampSetting(val, fallback = 5) {
   const n = Math.round(Number(val))
@@ -152,6 +171,9 @@ export class DashSim {
     this.vx = this.speed
     this.vy = 0
     this.angle = 0 // degrees clockwise
+    this.mode = 'cube' // 'cube' | 'ship'
+    this.gravityDir = 1 // 1 = normal downward gravity, -1 = inverted ceiling gravity
+    this.thrusting = false
     this.onGround = true
     this.coyoteTicks = COYOTE_TICKS
     this.jumpBufferTicks = 0
@@ -162,7 +184,88 @@ export class DashSim {
     this.collectedStars = new Set()
     this.usedOrbs = new Set()
     this.usedPads = new Set()
+    this.usedPortals = new Set()
     this.inputTicks = []
+    this.events = []
+    this.trail = []
+  }
+
+  /**
+   * Returns true when the hero is in a safe position to auto-drop a Practice checkpoint.
+   */
+  isSafeForCheckpoint() {
+    if (this.status !== 'playing') return false
+    if (this.x < this.startCol + 2 || this.x > this.stage.goalCol - 3) return false
+    if (this.mode === 'cube' && !this.onGround) return false
+    if (this.mode === 'ship' && (this.y < 1.0 || this.y > GRID_ROWS - 2.0)) return false
+
+    const minCol = Math.floor(this.x)
+    const maxCol = Math.ceil(this.x + 2.2)
+    for (let c = minCol; c <= maxCol; c++) {
+      const list = this.tilesByCol.get(c)
+      if (!list) continue
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i]
+        if (t.type === 'spike' || t.type === 'spike_down') {
+          if (Math.abs(t.row - this.y) <= 1.2) return false
+        } else if (t.type === 'block') {
+          // Avoid dropping right into a front wall face
+          if (t.col >= Math.floor(this.x + 0.5) && Math.abs(t.row - this.y) < 0.85) return false
+        }
+      }
+    }
+    return true
+  }
+
+  /**
+   * Captures a Practice Mode checkpoint snapshot of the current simulation state.
+   */
+  createCheckpoint() {
+    return {
+      x: this.x,
+      y: this.y,
+      vy: this.vy,
+      angle: this.angle,
+      mode: this.mode,
+      gravityDir: this.gravityDir,
+      onGround: this.onGround,
+      stars: this.stars,
+      collectedStars: [...this.collectedStars],
+      usedOrbs: [...this.usedOrbs],
+      usedPads: [...this.usedPads],
+      usedPortals: [...this.usedPortals],
+      tick: this.tick,
+    }
+  }
+
+  /**
+   * Restores a Practice Mode checkpoint cleanly so play resumes from that spot.
+   */
+  restoreCheckpoint(cp) {
+    if (!cp) {
+      this.reset(this.startCol)
+      return
+    }
+    this.x = cp.x
+    this.y = cp.y
+    this.vx = this.speed
+    this.vy = cp.onGround ? 0 : Math.max(-3.0, Math.min(3.0, (cp.vy || 0) * 0.35))
+    this.angle = cp.mode === 'cube' && cp.onGround ? Math.round((cp.angle || 0) / 90) * 90 : (cp.angle || 0)
+    this.mode = cp.mode === 'ship' ? 'ship' : 'cube'
+    this.gravityDir = cp.gravityDir === -1 ? -1 : 1
+    this.thrusting = false
+    this.onGround = Boolean(cp.onGround)
+    this.coyoteTicks = this.onGround ? COYOTE_TICKS : 0
+    this.jumpBufferTicks = 0
+    this.prevJumpDown = false
+    this.status = 'playing'
+    this.crashReason = null
+    this.stars = Number(cp.stars) || 0
+    this.collectedStars = new Set(cp.collectedStars || [])
+    this.usedOrbs = new Set(cp.usedOrbs || [])
+    this.usedPads = new Set(cp.usedPads || [])
+    this.usedPortals = new Set(cp.usedPortals || [])
+    this.tick = Number(cp.tick) || this.tick
     this.events = []
     this.trail = []
   }
@@ -192,49 +295,92 @@ export class DashSim {
     const freshPress = jumpDown && !this.prevJumpDown
     this.prevJumpDown = jumpDown
 
-    if (freshPress) {
-      this.jumpBufferTicks = JUMP_BUFFER_TICKS
-    }
-
-    if (this.onGround) {
-      this.coyoteTicks = COYOTE_TICKS
-    } else if (this.coyoteTicks > 0) {
-      this.coyoteTicks--
-    }
-
-    // Jump trigger: buffered press or holding jump on ground
-    if ((this.jumpBufferTicks > 0 || (jumpDown && this.onGround)) && (this.onGround || this.coyoteTicks > 0)) {
-      this.vy = this.jumpVel
-      this.onGround = false
-      this.coyoteTicks = 0
-      this.jumpBufferTicks = 0
-      this.events.push({ type: 'jump', x: this.x, y: this.y })
-    }
-
-    if (this.jumpBufferTicks > 0) {
-      this.jumpBufferTicks--
-    }
-
     const prevY = this.y
 
-    // Integrate motion
-    this.vx = this.speed
-    this.x += this.vx * DT
-    this.vy -= this.gravity * DT
-    this.y += this.vy * DT
+    if (this.mode === 'ship') {
+      // Ship / Jetpack physics: hold to smoothly thrust upward (or opposite gravityDir), release to glide
+      this.thrusting = jumpDown
+      this.jumpBufferTicks = 0
+      this.coyoteTicks = 0
+      const gScale = this.gravity / GRAVITY_TABLE[5]
+      const accel = (jumpDown ? SHIP_THRUST : -SHIP_GRAVITY) * gScale * this.gravityDir
+      this.vx = this.speed
+      this.x += this.vx * DT
+      this.vy = Math.max(-SHIP_MAX_VY, Math.min(SHIP_MAX_VY, this.vy + accel * DT))
+      this.y += this.vy * DT
 
-    // Floor & ceiling bounds
-    if (this.y <= 0) {
-      this.y = 0
-      this.vy = 0
-      this.onGround = true
-    } else {
+      // Safe floor (0) and ceiling (GRID_ROWS - 1 = 11) bounds
       this.onGround = false
-    }
+      if (this.y <= 0) {
+        this.y = 0
+        if (this.vy < 0) this.vy = 0
+        if (this.gravityDir === 1) this.onGround = true
+      }
+      if (this.y >= GRID_ROWS - 1) {
+        this.y = GRID_ROWS - 1
+        if (this.vy > 0) this.vy = 0
+        if (this.gravityDir === -1) this.onGround = true
+      }
+    } else {
+      // Cube physics (supports normal gravityDir = +1 and inverted gravityDir = -1)
+      this.thrusting = false
+      if (freshPress) {
+        this.jumpBufferTicks = JUMP_BUFFER_TICKS
+      }
 
-    if (this.y > GRID_ROWS - 1) {
-      this.y = GRID_ROWS - 1
-      if (this.vy > 0) this.vy = 0
+      if (this.onGround) {
+        this.coyoteTicks = COYOTE_TICKS
+      } else if (this.coyoteTicks > 0) {
+        this.coyoteTicks--
+      }
+
+      // Jump trigger: buffered press or holding jump on ground
+      if ((this.jumpBufferTicks > 0 || (jumpDown && this.onGround)) && (this.onGround || this.coyoteTicks > 0)) {
+        this.vy = this.jumpVel * this.gravityDir
+        this.onGround = false
+        this.coyoteTicks = 0
+        this.jumpBufferTicks = 0
+        this.events.push({ type: 'jump', x: this.x, y: this.y })
+      }
+
+      if (this.jumpBufferTicks > 0) {
+        this.jumpBufferTicks--
+      }
+
+      // Integrate motion
+      this.vx = this.speed
+      this.x += this.vx * DT
+      this.vy -= this.gravity * this.gravityDir * DT
+      this.y += this.vy * DT
+
+      // Floor & safe ceiling bounds (y = 0 .. GRID_ROWS - 1)
+      if (this.gravityDir === 1) {
+        if (this.y <= 0) {
+          this.y = 0
+          this.vy = 0
+          this.onGround = true
+        } else {
+          this.onGround = false
+        }
+
+        if (this.y > GRID_ROWS - 1) {
+          this.y = GRID_ROWS - 1
+          if (this.vy > 0) this.vy = 0
+        }
+      } else {
+        if (this.y >= GRID_ROWS - 1) {
+          this.y = GRID_ROWS - 1
+          this.vy = 0
+          this.onGround = true
+        } else {
+          this.onGround = false
+        }
+
+        if (this.y < 0) {
+          this.y = 0
+          if (this.vy < 0) this.vy = 0
+        }
+      }
     }
 
     // Gather nearby tiles
@@ -248,35 +394,96 @@ export class DashSim {
       }
     }
 
-    // 1. Solid blocks — 3-pass fair resolution (top landing -> ceiling bump -> wall crash)
+    // 1. Solid blocks — 3-pass fair resolution (symmetric for inverted gravity & ship glide)
     const blocks = nearby.filter((t) => t.type === 'block')
     const bx1 = this.x + 0.08
     const bx2 = this.x + 0.92
 
-    // Pass 1: landing on top with generous STEP_UP_TOLERANCE
-    let landedY = null
-    for (const b of blocks) {
-      if (bx1 < b.col + 1 && bx2 > b.col) {
-        const top = b.row + 1
-        if (this.vy <= 0 && prevY >= top - STEP_UP_TOLERANCE && this.y <= top && this.y + 1 > b.row) {
-          if (landedY === null || top > landedY) {
-            landedY = top
+    if (this.mode === 'ship') {
+      // Ship can safely glide along block tops and undersides; front wall still crashes
+      let landedTop = null
+      for (const b of blocks) {
+        if (bx1 < b.col + 1 && bx2 > b.col) {
+          const top = b.row + 1
+          if (this.vy <= 0 && prevY >= top - STEP_UP_TOLERANCE && this.y <= top && this.y + 1 > b.row) {
+            if (landedTop === null || top > landedTop) landedTop = top
           }
         }
       }
-    }
-    if (landedY !== null) {
-      this.y = landedY
-      this.vy = 0
-      this.onGround = true
-    }
+      if (landedTop !== null) {
+        this.y = landedTop
+        if (this.vy < 0) this.vy = 0
+        if (this.gravityDir === 1) this.onGround = true
+      }
 
-    // Pass 2: ceiling underside bump (zero upward vy cleanly)
-    for (const b of blocks) {
-      if (bx1 < b.col + 1 && bx2 > b.col) {
-        if (this.vy > 0 && prevY + 1 <= b.row + 0.28 && this.y + 1 > b.row && this.y < b.row) {
-          this.y = b.row - 1
-          this.vy = 0
+      let bumpedUnder = null
+      for (const b of blocks) {
+        if (bx1 < b.col + 1 && bx2 > b.col) {
+          const under = b.row - 1
+          if (this.vy >= 0 && prevY <= under + STEP_UP_TOLERANCE && this.y >= under && this.y < b.row + 1) {
+            if (bumpedUnder === null || under < bumpedUnder) bumpedUnder = under
+          }
+        }
+      }
+      if (bumpedUnder !== null) {
+        this.y = bumpedUnder
+        if (this.vy > 0) this.vy = 0
+        if (this.gravityDir === -1) this.onGround = true
+      }
+    } else if (this.gravityDir === 1) {
+      // Pass 1: landing on top with generous STEP_UP_TOLERANCE
+      let landedY = null
+      for (const b of blocks) {
+        if (bx1 < b.col + 1 && bx2 > b.col) {
+          const top = b.row + 1
+          if (this.vy <= 0 && prevY >= top - STEP_UP_TOLERANCE && this.y <= top && this.y + 1 > b.row) {
+            if (landedY === null || top > landedY) {
+              landedY = top
+            }
+          }
+        }
+      }
+      if (landedY !== null) {
+        this.y = landedY
+        this.vy = 0
+        this.onGround = true
+      }
+
+      // Pass 2: ceiling underside bump (zero upward vy cleanly)
+      for (const b of blocks) {
+        if (bx1 < b.col + 1 && bx2 > b.col) {
+          if (this.vy > 0 && prevY + 1 <= b.row + 0.28 && this.y + 1 > b.row && this.y < b.row) {
+            this.y = b.row - 1
+            this.vy = 0
+          }
+        }
+      }
+    } else {
+      // Inverted Cube (gravityDir === -1): symmetric landing on block undersides + top head bump
+      let landedY = null
+      for (const b of blocks) {
+        if (bx1 < b.col + 1 && bx2 > b.col) {
+          const under = b.row - 1
+          if (this.vy >= 0 && prevY <= under + STEP_UP_TOLERANCE && this.y >= under && this.y < b.row + 1) {
+            if (landedY === null || under < landedY) {
+              landedY = under
+            }
+          }
+        }
+      }
+      if (landedY !== null) {
+        this.y = landedY
+        this.vy = 0
+        this.onGround = true
+      }
+
+      // Pass 2: bumping top of a block when jumping downward
+      for (const b of blocks) {
+        if (bx1 < b.col + 1 && bx2 > b.col) {
+          if (this.vy < 0 && prevY >= b.row + 1 - 0.28 && this.y < b.row + 1 && this.y + 1 > b.row) {
+            this.y = b.row + 1
+            this.vy = 0
+          }
         }
       }
     }
@@ -291,15 +498,48 @@ export class DashSim {
       }
     }
 
-    // 2. Interactive tiles (pads, orbs, stars) & spikes if still alive
+    // 2. Interactive tiles (portals, pads, orbs, stars) & spikes if still alive
     if (this.status === 'playing') {
+      // Portals (Ship, Cube, Gravity Up, Gravity Down)
+      for (const t of nearby) {
+        if (t.type !== 'ship' && t.type !== 'cube' && t.type !== 'grav_up' && t.type !== 'grav_down') continue
+        if (this.usedPortals.has(t.key)) continue
+        if (rectsOverlap(this.x, this.y, this.x + 1, this.y + 1, t.col + 0.05, t.row - 0.45, t.col + 0.95, t.row + 1.45)) {
+          this.usedPortals.add(t.key)
+          if (t.type === 'ship') {
+            this.mode = 'ship'
+            this.vy = Math.max(-4.5, Math.min(4.5, this.vy * 0.45))
+            this.onGround = false
+            this.coyoteTicks = 0
+          } else if (t.type === 'cube') {
+            this.mode = 'cube'
+            this.thrusting = false
+          } else if (t.type === 'grav_up') {
+            if (this.gravityDir !== -1) {
+              this.gravityDir = -1
+              this.onGround = false
+              this.coyoteTicks = 0
+              this.vy = Math.max(this.vy, 3.0)
+            }
+          } else if (t.type === 'grav_down') {
+            if (this.gravityDir !== 1) {
+              this.gravityDir = 1
+              this.onGround = false
+              this.coyoteTicks = 0
+              this.vy = Math.min(this.vy, -3.0)
+            }
+          }
+          this.events.push({ type: 'portal', portal: t.type, x: t.col + 0.5, y: t.row + 0.5 })
+        }
+      }
+
       // Bounce pads
       for (const t of nearby) {
         if (t.type !== 'pad') continue
         if (rectsOverlap(this.x + 0.06, this.y, this.x + 0.94, this.y + 0.9, t.col + 0.08, t.row, t.col + 0.92, t.row + 0.45)) {
           if (!this.usedPads.has(t.key)) {
             this.usedPads.add(t.key)
-            this.vy = this.jumpVel * PAD_BOOST
+            this.vy = (this.mode === 'ship' ? SHIP_MAX_VY : this.jumpVel * PAD_BOOST) * this.gravityDir
             this.onGround = false
             this.coyoteTicks = 0
             this.jumpBufferTicks = 0
@@ -315,7 +555,7 @@ export class DashSim {
         if (rectsOverlap(this.x, this.y, this.x + 1, this.y + 1, t.col - 0.18, t.row - 0.18, t.col + 1.18, t.row + 1.18)) {
           if (jumpDown || this.jumpBufferTicks > 0) {
             this.usedOrbs.add(t.key)
-            this.vy = this.jumpVel * ORB_BOOST
+            this.vy = (this.mode === 'ship' ? SHIP_MAX_VY * 0.9 : this.jumpVel * ORB_BOOST) * this.gravityDir
             this.onGround = false
             this.coyoteTicks = 0
             this.jumpBufferTicks = 0
@@ -365,10 +605,13 @@ export class DashSim {
       this.events.push({ type: 'win', x: this.x, y: this.y, stars: this.stars })
     }
 
-    // 4. Cube rotation (clockwise when airborne, snap cleanly to nearest 90 deg on landing)
+    // 4. Rotation (Ship smooth pitch tilt OR Cube airborne spin / 90-deg landing snap)
     if (this.status === 'playing') {
-      if (!this.onGround) {
-        this.angle += 580 * DT
+      if (this.mode === 'ship') {
+        const targetAngle = Math.max(-32, Math.min(32, -this.vy * 3.4))
+        this.angle += (targetAngle - this.angle) * 0.28
+      } else if (!this.onGround) {
+        this.angle += 580 * DT * this.gravityDir
       } else {
         const target = Math.round(this.angle / 90) * 90
         const diff = target - this.angle
@@ -381,7 +624,7 @@ export class DashSim {
 
       // Trail breadcrumb (compact ring buffer)
       if (this.tick % 2 === 0) {
-        this.trail.push({ x: this.x + 0.5, y: this.y + 0.5 })
+        this.trail.push({ x: this.x + 0.5, y: this.y + 0.5, mode: this.mode, gravityDir: this.gravityDir })
         if (this.trail.length > 14) this.trail.shift()
       }
     }

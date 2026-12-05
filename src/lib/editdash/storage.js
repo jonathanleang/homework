@@ -8,6 +8,28 @@ import { clampColorIndex } from './palette.js'
 
 export const STORAGE_KEY = 'editdash_v1'
 export const SHARE_PREFIX = 'EDITDASH1:'
+export const STAR_BANK_KEY = 'kids_homework_stars_v1'
+
+/**
+ * Safely reads unlocked Star Bank rewards from localStorage without importing starBank.js.
+ */
+export function getStarBankUnlocks() {
+  const fallback = { unlockedRewards: [], hasRainbowHero: false, hasGalaxyTheme: false }
+  if (typeof localStorage === 'undefined') return fallback
+  try {
+    const raw = localStorage.getItem(STAR_BANK_KEY)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw)
+    const unlockedRewards = Array.isArray(parsed?.unlockedRewards) ? parsed.unlockedRewards : []
+    return {
+      unlockedRewards,
+      hasRainbowHero: unlockedRewards.includes('rainbow_hero'),
+      hasGalaxyTheme: unlockedRewards.includes('galaxy_theme'),
+    }
+  } catch {
+    return fallback
+  }
+}
 
 export function createDefaultState() {
   return {
@@ -23,6 +45,7 @@ export function createDefaultState() {
       sound: true,
       music: false,
       ghost: true,
+      practice: false,
     },
   }
 }
@@ -70,6 +93,7 @@ export function loadState() {
           ...normalizeStage(s),
           heroGrid: s.heroGrid ? sanitizeHeroGrid(s.heroGrid) : null,
           createdAt: Number(s.createdAt) || Date.now(),
+          onlineId: s.onlineId || null,
           isUserStage: true,
         }))
         : [],
@@ -79,6 +103,7 @@ export function loadState() {
         sound: parsed.settings?.sound !== false,
         music: Boolean(parsed.settings?.music),
         ghost: parsed.settings?.ghost !== false,
+        practice: Boolean(parsed.settings?.practice),
       },
     }
   } catch {

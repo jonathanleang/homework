@@ -2,7 +2,7 @@
   import { onMount, onDestroy, tick } from 'svelte'
   import { COLORS, NAMES as COLOR_NAMES, UI_ORDER, ERASER, getColor } from './editdash/palette.js'
   import { buildCrayonSvg } from './editdash/pixelArt.js'
-  import { THEMES, THEME_ORDER } from './editdash/scenery.js'
+  import { THEMES, THEME_ORDER, getAvailableThemeOrder } from './editdash/scenery.js'
   import {
     DT,
     GRID_ROWS,
@@ -17,6 +17,7 @@
     HERO_SIZE,
     PRESET_HEROES,
     PRESET_STAGES,
+    getAvailablePresetHeroes,
     cloneGrid,
     createEmptyGrid,
     createBlankStage,
@@ -27,12 +28,28 @@
     saveState,
     encodeShareCode,
     decodeShareCode,
+    getStarBankUnlocks,
   } from './editdash/storage.js'
   import {
     drawHero,
     renderGameWorld,
     renderStageEditor,
   } from './editdash/renderer.js'
+  import {
+    QUICK_HERO_PROMPTS,
+    synthesizeMagicHero,
+    generateMagicStage,
+  } from './editdash/magicDraw.js'
+  import {
+    fetchDashFeed,
+    publishDashStage,
+    submitDashRun,
+    fetchStageBoard,
+    likeDashStage,
+    unlikeDashStage,
+    deleteDashStage,
+    requestAiDraw,
+  } from './editdash/api.js'
 
   // ============================================================================
   // Persisted State
@@ -84,11 +101,45 @@
   $: draftSig = stageSignature(state.draftStage)
   $: draftIsVerified = Boolean(customDraftVerifiedReplay && customDraftVerifiedSig === draftSig)
 
-  // All Explore stages combined
-  $: allExploreStages = [
-    ...state.publishedStages.map((s) => ({ ...s, isUserStage: true })),
-    ...PRESET_STAGES.map((s) => ({ ...s, isUserStage: false })),
-  ]
+  // Star Bank reward unlocks (read safely via localStorage without importing starBank.js)
+  let starUnlocks = getStarBankUnlocks()
+  $: availablePresetHeroes = getAvailablePresetHeroes(starUnlocks.unlockedRewards)
+  $: availableThemes = getAvailableThemeOrder(starUnlocks.unlockedRewards)
+
+  function refreshStarUnlocks() {
+    starUnlocks = getStarBankUnlocks()
+  }
+
+  // Online Explore stages state
+  let onlineStages = []
+  let onlineLoading = false
+  let onlineOffline = false
+  let onlineStatusMsg = ''
+  let onlineFetchedOnce = false
+  let publishAlsoOnline = true
+  let publishingOnline = false
+
+  // All Explore stages combined (deduplicated by id)
+  $: allExploreStages = (() => {
+    const seen = new Set()
+    const list = []
+    for (const s of state.publishedStages) {
+      if (seen.has(s.id)) continue
+      seen.add(s.id)
+      list.push({ ...s, isUserStage: true })
+    }
+    for (const s of PRESET_STAGES) {
+      if (seen.has(s.id)) continue
+      seen.add(s.id)
+      list.push({ ...s, isUserStage: false })
+    }
+    for (const s of onlineStages) {
+      if (seen.has(s.id)) continue
+      seen.add(s.id)
+      list.push({ ...s, isOnline: true })
+    }
+    return list
+  })()
 
   $: clearedPresetsCount = PRESET_STAGES.filter((s) => state.stats[s.id]?.cleared).length
   $: totalStarsEarned = Object.values(state.stats).reduce((sum, st) => sum + (st?.bestStars || 0), 0)
@@ -112,6 +163,9 @@
   let playPhase = 'ready' // 'ready' | 'running' | 'paused' | 'crashed' | 'won'
   let playSim = null
   let ghostSim = null
+  let activeGhostReplay = null
+  let activeGhostHero = null
+  let activeGhostLabel = ''
   let attemptCount = 1
   let playStartCol = DEFAULT_START_COL
   let jumpHeld = false
@@ -119,9 +173,15 @@
   let particles = []
   let showGameOverModal = false
   let gameOverDelayTimer = null
+  let practiceRespawnTimer = null
+  let checkpoints = []
+  let lastAutoCheckpointX = 0
   let hudProgress = 0
   let hudStars = 0
   let hudTotalStars = 3
+  let hudMode = 'cube'
+  let hudGravityDir = 1
+  $: practiceMode = Boolean(state.settings.practice)
 
   // Replay screen state
   let replayStage = null
@@ -140,26 +200,39 @@
   let heroPainting = false
   let showHeroPresets = false
   let heroSaveName = ''
+  let showAiDrawModal = false
+  let aiPromptInput = ''
+  let aiGenerating = false
 
   // Draw Stage editor state
-  let editorTool = 'block' // 'block' | 'spike' | 'spike_down' | 'pad' | 'orb' | 'star' | 'goal' | 'eraser'
+  let editorTool = 'block'
   let editorColor = 4
   let editorScrollCol = 0
   let editorHoverCell = null
   let editorPainting = false
   let editorUndoStack = []
   let showStageSettings = false
+  let showMagicStageModal = false
+  let magicDifficulty = 'Medium'
+  let magicIncludePortals = true
   let editorLayoutMetrics = { groundY: 360, tilePx: 32 }
   let minimapDragging = false
 
   // Explore screen state
-  let exploreTab = 'all' // 'all' | 'featured' | 'mine'
+  let exploreTab = 'all' // 'all' | 'featured' | 'online' | 'mine'
   let exploreView = 'feed' // 'feed' | 'grid'
   let exploreIndex = 0
   let exploreSim = null
   let explorePauseTimer = 0
   let touchStartX = null
   let touchStartY = null
+
+  // Leaderboard & Top Ghosts modal state
+  let showBoardModal = false
+  let boardStage = null
+  let boardEntries = []
+  let boardLoading = false
+  let boardOffline = false
 
   // Share / Import modal state
   let showShareModal = false
@@ -173,17 +246,23 @@
     { id: 'spike_down', label: 'Spike ↓', icon: '▼', color: '#e91e63' },
     { id: 'pad', label: 'Pad', icon: 'pad', color: '#ff9800' },
     { id: 'orb', label: 'Orb', icon: '◎', color: '#00bcd4' },
+    { id: 'ship', label: 'Ship', icon: '🚀', color: '#e91e63' },
+    { id: 'cube', label: 'Cube', icon: '▣', color: '#43a047' },
+    { id: 'grav_up', label: 'Grav ↑', icon: '⬆', color: '#f57f17' },
+    { id: 'grav_down', label: 'Grav ↓', icon: '⬇', color: '#0288d1' },
     { id: 'star', label: 'Star', icon: '★', color: '#fdd835' },
     { id: 'goal', label: 'Goal', icon: '⚑', color: '#212121' },
     { id: 'eraser', label: 'Erase', icon: '⌫', color: '#78909c' },
   ]
 
   // Filtered Explore stages
-  $: filteredExplore = allExploreStages.filter((s) => {
-    if (exploreTab === 'featured') return !s.isUserStage
-    if (exploreTab === 'mine') return s.isUserStage
-    return true
-  })
+  $: filteredExplore = exploreTab === 'online'
+    ? onlineStages
+    : allExploreStages.filter((s) => {
+      if (exploreTab === 'featured') return !s.isUserStage && !s.isOnline
+      if (exploreTab === 'mine') return s.isUserStage || s.isMine
+      return true
+    })
 
   $: safeExploreIndex = filteredExplore.length
     ? Math.max(0, Math.min(exploreIndex, filteredExplore.length - 1))
@@ -214,6 +293,55 @@
     persist()
   }
 
+  function togglePracticeMode(forceValue = null) {
+    const next = forceValue === null ? !state.settings.practice : Boolean(forceValue)
+    state.settings.practice = next
+    dashAudio.play('button')
+    persist()
+    if (screen === 'play') {
+      attemptCount = 1
+      resetPlayAttempt(true)
+      showToast(next ? '◆ Practice Mode ON — Auto Checkpoints!' : 'Normal Mode ON — Official Run!')
+    }
+  }
+
+  function dropManualCheckpoint() {
+    if (screen !== 'play' || !practiceMode || !playSim || playPhase !== 'running') return
+    const cp = playSim.createCheckpoint()
+    checkpoints = [...checkpoints, cp]
+    lastAutoCheckpointX = cp.x
+    dashAudio.play('checkpoint')
+    showToast(`◆ Checkpoint #${checkpoints.length} placed!`, 1200)
+  }
+
+  function undoLastCheckpoint() {
+    if (screen !== 'play' || !practiceMode || !checkpoints.length) return
+    checkpoints = checkpoints.slice(0, -1)
+    lastAutoCheckpointX = checkpoints.length ? checkpoints[checkpoints.length - 1].x : playStartCol
+    dashAudio.play('button')
+    showToast(checkpoints.length ? `↶ Back to Checkpoint #${checkpoints.length}` : '↶ Cleared checkpoints', 1200)
+  }
+
+  function respawnAtLastCheckpoint() {
+    if (!playSim) return
+    clearTimers()
+    debris = []
+    jumpHeld = false
+    const lastCp = checkpoints.length ? checkpoints[checkpoints.length - 1] : null
+    if (lastCp) {
+      playSim.restoreCheckpoint(lastCp)
+    } else {
+      playSim.reset(playStartCol)
+    }
+    hudProgress = Math.round(playSim.progress * 100)
+    hudStars = playSim.stars
+    hudMode = playSim.mode
+    hudGravityDir = playSim.gravityDir
+    attemptCount++
+    playPhase = 'running'
+    accumulator = 0
+  }
+
   // ============================================================================
   // Screen Transitions
   // ============================================================================
@@ -221,6 +349,7 @@
     dashAudio.play('button')
     clearTimers()
     jumpHeld = false
+    refreshStarUnlocks()
     screen = 'title'
     initTitleDemo()
   }
@@ -229,6 +358,10 @@
     if (gameOverDelayTimer) {
       clearTimeout(gameOverDelayTimer)
       gameOverDelayTimer = null
+    }
+    if (practiceRespawnTimer) {
+      clearTimeout(practiceRespawnTimer)
+      practiceRespawnTimer = null
     }
   }
 
@@ -240,10 +373,22 @@
   function startPlayStage(stage, options = {}) {
     dashAudio.play('button')
     clearTimers()
-    activeStage = normalizeStage(stage)
+    activeStage = {
+      ...normalizeStage(stage),
+      onlineId: stage?.onlineId || (stage?.isOnline ? stage.id : null),
+      isOnline: Boolean(stage?.isOnline),
+      heroGrid: stage?.heroGrid || null,
+    }
     playingCustomDraft = Boolean(options.isCustomDraft)
     playReturnScreen = options.returnTo || screen
     playStartCol = options.startCol != null ? options.startCol : DEFAULT_START_COL
+    activeGhostReplay = options.ghostReplayTicks || null
+    activeGhostHero = options.ghostHeroGrid || null
+    activeGhostLabel = options.ghostLabel || ''
+    if (options.forceNormal) {
+      state.settings.practice = false
+      persist()
+    }
     attemptCount = 1
     screen = 'play'
     resetPlayAttempt(true)
@@ -254,17 +399,22 @@
     jumpHeld = false
     debris = []
     particles = []
+    checkpoints = []
+    lastAutoCheckpointX = playStartCol
     showGameOverModal = false
-    playSim = new DashSim(activeStage, { recording: true, startCol: playStartCol })
-    // Attach ghost runner when enabled and stage has a verified replay and starting at beginning
-    if (state.settings.ghost && playStartCol === DEFAULT_START_COL && activeStage.replayTicks?.length) {
-      ghostSim = new DashSim(activeStage, { replayTicks: activeStage.replayTicks })
+    playSim = new DashSim(activeStage, { recording: !practiceMode, startCol: playStartCol })
+    // Attach ghost runner when enabled and starting at beginning (not in practice mode)
+    const chosenGhostReplay = activeGhostReplay || activeStage.replayTicks
+    if (!practiceMode && (state.settings.ghost || activeGhostReplay) && playStartCol === DEFAULT_START_COL && chosenGhostReplay?.length) {
+      ghostSim = new DashSim(activeStage, { replayTicks: chosenGhostReplay })
     } else {
       ghostSim = null
     }
     hudProgress = 0
     hudStars = 0
     hudTotalStars = playSim.totalStars
+    hudMode = playSim.mode
+    hudGravityDir = playSim.gravityDir
     playPhase = waitForTap ? 'ready' : 'running'
     accumulator = 0
   }
@@ -390,10 +540,47 @@
   function openHeroEditor() {
     dashAudio.play('button')
     clearTimers()
+    refreshStarUnlocks()
     heroUndoStack = []
     showHeroPresets = false
+    showAiDrawModal = false
     heroSaveName = state.activeHeroName || 'My Hero'
     screen = 'hero'
+  }
+
+  async function runAiHeroDraw(customPrompt = null) {
+    const prompt = String(customPrompt ?? aiPromptInput ?? '').trim()
+    if (!prompt || aiGenerating) return
+    aiPromptInput = prompt
+    aiGenerating = true
+    dashAudio.play('button')
+    try {
+      // 1. Try online AI Draw first when available
+      const aiRes = await requestAiDraw(prompt, state.playerName)
+      let grid = null
+      let name = prompt.slice(0, 18)
+      let sourceLabel = 'Magic Draw'
+      if (aiRes.ok && aiRes.available && aiRes.grid) {
+        grid = aiRes.grid
+        name = aiRes.name || name
+        sourceLabel = 'AI Draw'
+      } else {
+        // 2. Instant deterministic Magic Draw fallback (zero wait/error)
+        const magic = synthesizeMagicHero(prompt)
+        grid = magic.grid
+        name = magic.name
+      }
+      pushHeroUndo()
+      state.activeHero = cloneGrid(grid)
+      state.activeHeroName = name
+      heroSaveName = name
+      persist()
+      showAiDrawModal = false
+      dashAudio.play('magic')
+      showToast(`✨ ${sourceLabel} created "${name}"!`)
+    } finally {
+      aiGenerating = false
+    }
   }
 
   function pushHeroUndo() {
@@ -476,11 +663,34 @@
   function openStageEditor() {
     dashAudio.play('button')
     clearTimers()
+    refreshStarUnlocks()
     showStageSettings = false
+    showMagicStageModal = false
     editorHoverCell = null
     editorPainting = false
     screen = 'stage'
     tick().then(drawMinimap)
+  }
+
+  function runMagicStageGen() {
+    dashAudio.play('magic')
+    pushStageUndo()
+    const generated = generateMagicStage({
+      length: state.draftStage.length || 60,
+      theme: state.draftStage.theme || 'sunny',
+      difficulty: magicDifficulty,
+      includePortals: magicIncludePortals,
+      seed: Date.now(),
+      author: state.playerName || 'Builder',
+    })
+    state.draftStage = generated.stage
+    customDraftVerifiedSig = ''
+    customDraftVerifiedReplay = null
+    editorScrollCol = 0
+    showMagicStageModal = false
+    persist()
+    drawMinimap()
+    showToast(`✨ Generated "${generated.stage.name}" (${magicDifficulty})!`)
   }
 
   function pushStageUndo() {
@@ -585,13 +795,19 @@
       return
     }
 
-    const tileColor = editorTool === 'pad' || editorTool === 'star'
+    const tileColor = editorTool === 'pad' || editorTool === 'star' || editorTool === 'grav_up'
       ? 4
       : editorTool === 'orb'
         ? (editorColor === 6 ? 6 : 4)
-        : editorTool === 'goal'
-          ? 5
-          : Math.max(1, editorColor)
+        : editorTool === 'ship'
+          ? 7
+          : editorTool === 'cube'
+            ? 3
+            : editorTool === 'grav_down'
+              ? 6
+              : editorTool === 'goal'
+                ? 5
+                : Math.max(1, editorColor)
 
     const targetRow = editorTool === 'goal' ? 0 : row
     const sameAlready = existingIdx >= 0 &&
@@ -688,9 +904,17 @@
       const y = h - 6 - (row + 1) * rowH
       ctx.fillStyle = type === 'goal'
         ? '#ffffff'
-        : type === 'star' || type === 'pad' || type === 'orb'
-          ? '#fdd835'
-          : getColor(colorIdx || 1)
+        : type === 'ship'
+          ? '#e91e63'
+          : type === 'cube'
+            ? '#43a047'
+            : type === 'grav_up'
+              ? '#ff9800'
+              : type === 'grav_down'
+                ? '#00e5ff'
+                : type === 'star' || type === 'pad' || type === 'orb'
+                  ? '#fdd835'
+                  : getColor(colorIdx || 1)
       ctx.fillRect(x, y, Math.max(2, colW), Math.max(2, type === 'goal' ? h - 6 : rowH))
     }
 
@@ -707,15 +931,16 @@
     const startCol = fromView ? Math.max(DEFAULT_START_COL, Math.floor(editorScrollCol) + 1) : DEFAULT_START_COL
     startPlayStage(
       { ...state.draftStage, author: state.playerName },
-      { isCustomDraft: !fromView, returnTo: 'stage', startCol }
+      { isCustomDraft: !fromView, returnTo: 'stage', startCol, forceNormal: !fromView }
     )
   }
 
-  function publishDraftToExplore() {
+  async function publishDraftToExplore(alsoOnline = publishAlsoOnline) {
     if (!draftIsVerified || !customDraftVerifiedReplay) {
-      showToast('Beat your stage from START in Playtest to verify & publish!')
+      showToast('Beat your stage from START in Normal Playtest to verify & publish!')
       return
     }
+    if (publishingOnline) return
     dashAudio.play('win')
     const countTiles = state.draftStage.tiles.length
     const autoDiff = state.draftStage.settings.speed >= 6 || countTiles > 35 ? 'Hard'
@@ -730,30 +955,91 @@
       }),
       heroGrid: cloneGrid(state.activeHero),
       createdAt: Date.now(),
+      onlineId: null,
       isUserStage: true,
     }
     state.publishedStages = [published, ...state.publishedStages]
     persist()
-    showToast(`Published "${published.name}" to Explore!`)
+
+    if (alsoOnline) {
+      publishingOnline = true
+      try {
+        const res = await publishDashStage({
+          stage: published,
+          heroGrid: published.heroGrid,
+          replayTicks: published.replayTicks,
+          author: published.author,
+        })
+        if (res.ok && res.stage) {
+          published.onlineId = res.stage.onlineId || res.stage.id
+          state.publishedStages = state.publishedStages.map((s) =>
+            s.id === published.id ? { ...s, onlineId: published.onlineId } : s
+          )
+          onlineStages = [res.stage, ...onlineStages.filter((s) => s.id !== res.stage.id)]
+          onlineOffline = false
+          persist()
+          showToast(`🌍 Published "${published.name}" to WORLD & Local!`)
+        } else {
+          showToast(`💾 Saved "${published.name}" locally (World offline)`)
+        }
+      } finally {
+        publishingOnline = false
+      }
+    } else {
+      showToast(`💾 Published "${published.name}" locally!`)
+    }
+
     exploreTab = 'mine'
     exploreIndex = 0
     openExplore()
   }
 
   // ============================================================================
-  // Explore (WORLD) Screen
+  // Explore (WORLD) Screen, Online Feed, Leaderboards & Ghosts
   // ============================================================================
   function openExplore() {
     dashAudio.play('button')
     clearTimers()
+    showBoardModal = false
     screen = 'explore'
     initExploreFeedSim()
+    if (!onlineFetchedOnce) {
+      loadOnlineFeed(true)
+    }
+  }
+
+  async function loadOnlineFeed(silent = false) {
+    if (onlineLoading) return
+    onlineLoading = true
+    onlineStatusMsg = ''
+    try {
+      const res = await fetchDashFeed({ limit: 30, displayName: state.playerName })
+      onlineFetchedOnce = true
+      if (res.ok) {
+        onlineStages = res.stages
+        onlineOffline = false
+        if (exploreTab === 'online') {
+          exploreIndex = 0
+          initExploreFeedSim()
+        }
+        if (!silent) showToast(`🌍 Loaded ${res.stages.length} World stages!`)
+      } else {
+        onlineOffline = true
+        onlineStatusMsg = 'EditDash World is offline right now — play Featured & Local stages anytime!'
+        if (!silent) showToast('World server offline — local stages ready!')
+      }
+    } finally {
+      onlineLoading = false
+    }
   }
 
   function setExploreTab(tab) {
     dashAudio.play('button')
     exploreTab = tab
     exploreIndex = 0
+    if (tab === 'online' && (!onlineFetchedOnce || onlineOffline)) {
+      loadOnlineFeed(true)
+    }
     initExploreFeedSim()
   }
 
@@ -779,17 +1065,82 @@
     if (!stage) return
     dashAudio.play('star')
     const prev = state.stats[stage.id] || { bestPct: 0, bestStars: 0, cleared: false, liked: false }
-    state.stats[stage.id] = { ...prev, liked: !prev.liked }
+    const nextLiked = !prev.liked
+    state.stats[stage.id] = { ...prev, liked: nextLiked }
     persist()
+
+    const onlineId = stage.onlineId || (stage.isOnline ? stage.id : null)
+    if (onlineId) {
+      const op = nextLiked
+        ? likeDashStage(onlineId, state.playerName)
+        : unlikeDashStage(onlineId, state.playerName)
+      op.catch(() => {})
+    }
   }
 
   function getStageLikesCount(stage) {
     if (!stage) return 0
+    const likedLocally = Boolean(state.stats[stage.id]?.liked)
+    if (stage.isOnline) {
+      const delta = likedLocally === Boolean(stage.likedByMe) ? 0 : likedLocally ? 1 : -1
+      return Math.max(0, (stage.likes || 0) + delta)
+    }
     // Friendly deterministic base likes for featured stages + user's like toggle
     const base = stage.isUserStage
       ? 1
       : 24 + ((stage.name.length * 13 + stage.length) % 68)
-    return base + (state.stats[stage.id]?.liked ? 1 : 0)
+    return base + (likedLocally ? 1 : 0)
+  }
+
+  async function openStageBoard(stage) {
+    if (!stage) return
+    dashAudio.play('button')
+    boardStage = stage
+    boardEntries = []
+    boardOffline = false
+    boardLoading = true
+    showBoardModal = true
+
+    const onlineId = stage.onlineId || (stage.isOnline ? stage.id : null)
+    if (onlineId) {
+      const res = await fetchStageBoard(onlineId, state.playerName)
+      if (res.ok) {
+        boardEntries = res.entries
+        boardOffline = false
+      } else {
+        boardOffline = true
+      }
+    } else {
+      boardOffline = false
+    }
+    boardLoading = false
+  }
+
+  function raceGhostEntry(stage, entry) {
+    if (!stage) return
+    showBoardModal = false
+    startPlayStage(stage, {
+      returnTo: 'explore',
+      forceNormal: true,
+      ghostReplayTicks: entry?.replayTicks || stage.replayTicks || null,
+      ghostHeroGrid: entry?.heroGrid || stage.heroGrid || null,
+      ghostLabel: entry?.playerName || stage.topGhostName || stage.author || 'Ghost',
+    })
+  }
+
+  async function deleteUserStage(stage) {
+    if (!stage) return
+    dashAudio.play('button')
+    state.publishedStages = state.publishedStages.filter((s) => s.id !== stage.id)
+    onlineStages = onlineStages.filter((s) => s.id !== stage.id)
+    persist()
+    const onlineId = stage.onlineId || (stage.isOnline ? stage.id : null)
+    if (onlineId && stage.isMine) {
+      deleteDashStage(onlineId, state.playerName).catch(() => {})
+    }
+    exploreIndex = 0
+    initExploreFeedSim()
+    showToast(`Deleted "${stage.name}"`)
   }
 
   function remixStage(stage) {
@@ -919,7 +1270,11 @@
       else if (ev.type === 'pad') dashAudio.play('pad')
       else if (ev.type === 'orb') dashAudio.play('orb')
       else if (ev.type === 'star') dashAudio.play('star')
-      else if (ev.type === 'crash') {
+      else if (ev.type === 'portal') {
+        if (ev.portal === 'ship') dashAudio.play('portal_ship')
+        else if (ev.portal === 'cube') dashAudio.play('portal_cube')
+        else dashAudio.play('portal_grav')
+      } else if (ev.type === 'crash') {
         dashAudio.play('crash')
         playPhase = 'crashed'
         jumpHeld = false
@@ -932,57 +1287,88 @@
           sim.vy,
           sim.tick + attemptCount * 31
         )
-        const pct = Math.round(sim.progress * 100)
-        const prev = state.stats[activeStage.id] || { bestPct: 0, bestStars: 0, cleared: false, liked: false }
-        state.stats[activeStage.id] = {
-          ...prev,
-          bestPct: Math.max(prev.bestPct || 0, pct),
-          bestStars: Math.max(prev.bestStars || 0, sim.stars),
-        }
-        if (playStartCol === DEFAULT_START_COL) {
-          state.lastReplay = {
-            stageId: activeStage.id,
-            stageSnapshot: normalizeStage(activeStage),
-            heroGrid: cloneGrid(state.activeHero),
-            replayTicks: sim.getReplayRle(),
-            won: false,
-            stars: sim.stars,
-            progress: pct,
+        if (practiceMode) {
+          // Practice Mode: burst debris briefly and respawn cleanly at the last checkpoint!
+          practiceRespawnTimer = setTimeout(() => {
+            if (screen === 'play' && practiceMode && playPhase === 'crashed') {
+              respawnAtLastCheckpoint()
+            }
+          }, 420)
+        } else {
+          const pct = Math.round(sim.progress * 100)
+          const prev = state.stats[activeStage.id] || { bestPct: 0, bestStars: 0, cleared: false, liked: false }
+          state.stats[activeStage.id] = {
+            ...prev,
+            bestPct: Math.max(prev.bestPct || 0, pct),
+            bestStars: Math.max(prev.bestStars || 0, sim.stars),
           }
+          if (playStartCol === DEFAULT_START_COL) {
+            state.lastReplay = {
+              stageId: activeStage.id,
+              stageSnapshot: normalizeStage(activeStage),
+              heroGrid: cloneGrid(state.activeHero),
+              replayTicks: sim.getReplayRle(),
+              won: false,
+              stars: sim.stars,
+              progress: pct,
+            }
+          }
+          persist()
+          gameOverDelayTimer = setTimeout(() => {
+            showGameOverModal = true
+          }, 420)
         }
-        persist()
-        gameOverDelayTimer = setTimeout(() => {
-          showGameOverModal = true
-        }, 420)
       } else if (ev.type === 'win') {
         dashAudio.play('win')
         playPhase = 'won'
         jumpHeld = false
         spawnWinParticles(canvasW, canvasH)
-        const prev = state.stats[activeStage.id] || { bestPct: 0, bestStars: 0, cleared: false, liked: false }
-        state.stats[activeStage.id] = {
-          ...prev,
-          bestPct: 100,
-          bestStars: Math.max(prev.bestStars || 0, sim.stars),
-          cleared: true,
-        }
-        const rle = sim.getReplayRle()
-        if (playStartCol === DEFAULT_START_COL) {
-          state.lastReplay = {
-            stageId: activeStage.id,
-            stageSnapshot: normalizeStage(activeStage),
-            heroGrid: cloneGrid(state.activeHero),
-            replayTicks: rle,
-            won: true,
-            stars: sim.stars,
-            progress: 100,
+        if (!practiceMode) {
+          const prev = state.stats[activeStage.id] || { bestPct: 0, bestStars: 0, cleared: false, liked: false }
+          state.stats[activeStage.id] = {
+            ...prev,
+            bestPct: 100,
+            bestStars: Math.max(prev.bestStars || 0, sim.stars),
+            cleared: true,
           }
-          if (playingCustomDraft) {
-            customDraftVerifiedSig = stageSignature(state.draftStage)
-            customDraftVerifiedReplay = rle
+          const rle = sim.getReplayRle()
+          if (playStartCol === DEFAULT_START_COL) {
+            state.lastReplay = {
+              stageId: activeStage.id,
+              stageSnapshot: normalizeStage(activeStage),
+              heroGrid: cloneGrid(state.activeHero),
+              replayTicks: rle,
+              won: true,
+              stars: sim.stars,
+              progress: 100,
+            }
+            if (playingCustomDraft) {
+              customDraftVerifiedSig = stageSignature(state.draftStage)
+              customDraftVerifiedReplay = rle
+            }
+            // Submit online run & ghost silently if this is an online stage
+            const onlineId = activeStage.onlineId || (activeStage.isOnline ? activeStage.id : null)
+            if (onlineId) {
+              submitDashRun({
+                stageId: onlineId,
+                replayTicks: rle,
+                stars: sim.stars,
+                progress: 100,
+                won: true,
+                ticks: sim.tick,
+                heroGrid: state.activeHero,
+                playerName: state.playerName,
+              }).catch(() => {})
+            }
           }
+          // Star Bank integration: dispatch earn-stars event on Normal Mode clear!
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('homework:earn-stars', {
+              detail: { amount: Math.max(1, sim.stars || 1), reason: 'EditDash Clear' },
+            }))
+          }
+          persist()
         }
-        persist()
       }
     }
   }
@@ -1092,9 +1478,23 @@
                 ghostSim.step()
               }
               handleSimEvents(events, playSim, w, h)
+              // Practice Mode auto-checkpoint every ~6 safe tiles
+              if (
+                practiceMode &&
+                playPhase === 'running' &&
+                playSim.x - lastAutoCheckpointX >= 6.0 &&
+                playSim.isSafeForCheckpoint()
+              ) {
+                const cp = playSim.createCheckpoint()
+                checkpoints = [...checkpoints, cp]
+                lastAutoCheckpointX = cp.x
+                dashAudio.play('checkpoint')
+              }
             }
             hudProgress = Math.round(playSim.progress * 100)
             hudStars = playSim.stars
+            hudMode = playSim.mode
+            hudGravityDir = playSim.gravityDir
           }
           renderGameWorld(ctx, {
             width: w,
@@ -1102,6 +1502,8 @@
             sim: playSim,
             ghostSim,
             heroGrid: state.activeHero,
+            ghostHeroGrid: activeGhostHero || activeStage.heroGrid || null,
+            checkpoints: practiceMode ? checkpoints : [],
             debris,
             particles,
             timeSec: animTime,
@@ -1184,11 +1586,17 @@
       } else if (e.code === 'KeyR') {
         e.preventDefault()
         retryPlay()
+      } else if (e.code === 'KeyC' && practiceMode && playPhase === 'running') {
+        e.preventDefault()
+        if (!e.repeat) dropManualCheckpoint()
+      } else if ((e.code === 'KeyZ' || e.code === 'Backspace') && practiceMode && checkpoints.length) {
+        e.preventDefault()
+        if (!e.repeat) undoLastCheckpoint()
       } else if (e.code === 'Escape' || e.code === 'KeyP') {
         e.preventDefault()
         if (playPhase === 'running' || playPhase === 'paused') togglePause()
       }
-    } else if (screen === 'explore' && exploreView === 'feed' && !showShareModal) {
+    } else if (screen === 'explore' && exploreView === 'feed' && !showShareModal && !showBoardModal) {
       if (e.code === 'ArrowRight' || e.code === 'ArrowDown') {
         e.preventDefault()
         stepExploreCard(1)
@@ -1214,10 +1622,12 @@
   }
 
   onMount(() => {
+    refreshStarUnlocks()
     initTitleDemo()
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('keyup', handleKeyUp)
     window.addEventListener('pointerup', handleStagePointerUp)
+    window.addEventListener('storage', refreshStarUnlocks)
     rafId = requestAnimationFrame(frameLoop)
   })
 
@@ -1228,6 +1638,7 @@
     window.removeEventListener('keydown', handleKeyDown)
     window.removeEventListener('keyup', handleKeyUp)
     window.removeEventListener('pointerup', handleStagePointerUp)
+    window.removeEventListener('storage', refreshStarUnlocks)
     dashAudio.dispose()
   })
 </script>
@@ -1293,6 +1704,9 @@
           <button class="ed-btn ed-sm" class:btn-purple={state.settings.ghost} class:btn-gray={!state.settings.ghost} on:click={toggleGhost}>
             {state.settings.ghost ? '👻 GHOST' : '👻 OFF'}
           </button>
+          <button class="ed-btn ed-sm" class:btn-emerald={practiceMode} class:btn-gray={!practiceMode} on:click={() => togglePracticeMode()}>
+            {practiceMode ? '◆ PRACTICE' : '◆ NORMAL'}
+          </button>
         </div>
       </div>
 
@@ -1336,11 +1750,20 @@
           <button class="ed-btn ed-xs btn-slate" on:click={exitPlay}>← BACK</button>
           <div class="hud-stage-tag">{activeStage.name}</div>
           <div class="hud-att">ATT {attemptCount}</div>
+          {#if hudMode === 'ship'}
+            <div class="hud-mode-tag mode-ship">🚀 SHIP</div>
+          {/if}
+          {#if hudGravityDir === -1}
+            <div class="hud-mode-tag mode-grav">⬆ FLIP</div>
+          {/if}
+          {#if activeGhostLabel && !practiceMode}
+            <div class="hud-mode-tag mode-ghost">👻 {activeGhostLabel}</div>
+          {/if}
         </div>
 
         <div class="hud-progress-wrap">
           <div class="progress-track">
-            <div class="progress-fill" style="width: {hudProgress}%"></div>
+            <div class="progress-fill" class:practice-fill={practiceMode} style="width: {hudProgress}%"></div>
           </div>
           <span class="progress-pct">{hudProgress}%</span>
         </div>
@@ -1351,6 +1774,15 @@
               <span class="star-slot" class:earned={i < hudStars}>★</span>
             {/each}
           </div>
+          <button
+            class="ed-btn ed-xs"
+            class:btn-emerald={practiceMode}
+            class:btn-slate={!practiceMode}
+            on:click={() => togglePracticeMode()}
+            title="Toggle Practice Mode"
+          >
+            {practiceMode ? '◆ PRAC' : '◆ NORM'}
+          </button>
           <button class="ed-btn ed-xs btn-orange" on:click={retryPlay} title="Restart">↻</button>
           <button class="ed-btn ed-xs btn-blue" on:click={togglePause} title="Pause">
             {playPhase === 'paused' ? '▶' : '❚❚'}
@@ -1360,7 +1792,36 @@
 
       {#if playPhase === 'ready'}
         <div class="ready-banner">
-          <div class="ed-outline-msg">TAP OR PRESS SPACE TO DASH!</div>
+          <div class="ed-outline-msg">
+            {practiceMode ? '◆ PRACTICE MODE — TAP OR SPACE TO DASH!' : 'TAP OR PRESS SPACE TO DASH!'}
+          </div>
+        </div>
+      {/if}
+
+      {#if practiceMode && (playPhase === 'running' || playPhase === 'ready')}
+        <div
+          class="practice-bar"
+          on:pointerdown|stopPropagation
+          role="group"
+          aria-label="Practice Mode Checkpoints"
+        >
+          <button
+            class="ed-btn ed-xs btn-emerald"
+            on:click={dropManualCheckpoint}
+            disabled={playPhase !== 'running'}
+            title="Place Checkpoint (C)"
+          >
+            ◆ Checkpoint (C)
+          </button>
+          <button
+            class="ed-btn ed-xs btn-orange"
+            on:click={undoLastCheckpoint}
+            disabled={!checkpoints.length}
+            title="Undo Last Checkpoint (Z)"
+          >
+            ↶ Undo CP
+          </button>
+          <span class="cp-count-pill">◆ {checkpoints.length}</span>
         </div>
       {/if}
 
@@ -1368,10 +1829,18 @@
         <div class="modal-backdrop">
           <div class="ed-sheet compact-sheet">
             <h2 class="sheet-title">PAUSED</h2>
-            <p class="sheet-sub">{activeStage.name} · {hudProgress}%</p>
+            <p class="sheet-sub">{activeStage.name} · {hudProgress}% {practiceMode ? '· ◆ PRACTICE' : ''}</p>
             <div class="sheet-btn-grid">
               <button class="ed-btn ed-md btn-green" on:click={togglePause}>▶ RESUME</button>
               <button class="ed-btn ed-md btn-orange" on:click={retryPlay}>↻ RESTART</button>
+              <button
+                class="ed-btn ed-md span-2"
+                class:btn-emerald={practiceMode}
+                class:btn-gray={!practiceMode}
+                on:click={() => togglePracticeMode()}
+              >
+                {practiceMode ? '◆ PRACTICE: ON' : '◆ PRACTICE: OFF'}
+              </button>
               <button class="ed-btn ed-md btn-blue" on:click={openStageEditor}>🧱 DRAW STAGE</button>
               <button class="ed-btn ed-md btn-slate" on:click={exitPlay}>← EXIT</button>
             </div>
@@ -1405,26 +1874,52 @@
       {#if playPhase === 'won'}
         <div class="modal-backdrop">
           <div class="ed-sheet compact-sheet">
-            <h2 class="sheet-title win-title">STAGE CLEAR! 🎉</h2>
+            <h2 class="sheet-title win-title">
+              {practiceMode ? 'PRACTICE CLEAR! ◆' : 'STAGE CLEAR! 🎉'}
+            </h2>
             <div class="win-stars">
               {#each Array(Math.max(3, hudTotalStars)) as _, i}
                 <span class="win-star" class:earned={i < hudStars}>★</span>
               {/each}
             </div>
             <p class="sheet-sub">
-              {activeStage.name} cleared in {attemptCount} {attemptCount === 1 ? 'attempt' : 'attempts'}!
+              {#if practiceMode}
+                Great practice on {activeStage.name}! Beat Normal Mode to earn official stars &amp; publish.
+              {:else}
+                {activeStage.name} cleared in {attemptCount} {attemptCount === 1 ? 'attempt' : 'attempts'}!
+              {/if}
             </p>
             <div class="sheet-btn-grid">
-              {#if playingCustomDraft && draftIsVerified}
-                <button class="ed-btn ed-md btn-purple span-2" on:click={publishDraftToExplore}>
-                  🚀 PUBLISH TO EXPLORE
+              {#if practiceMode}
+                <button
+                  class="ed-btn ed-md btn-green span-2"
+                  on:click={() => startPlayStage(activeStage, { isCustomDraft: playingCustomDraft, returnTo: playReturnScreen, forceNormal: true })}
+                >
+                  ▶ TRY NORMAL MODE
                 </button>
-              {/if}
-              {#if !playingCustomDraft}
-                <button class="ed-btn ed-md btn-green" on:click={playNextPresetStage}>▶ NEXT STAGE</button>
-              {/if}
-              {#if state.lastReplay}
-                <button class="ed-btn ed-md btn-cyan" on:click={openLastReplay}>🎬 WATCH REPLAY</button>
+              {:else}
+                {#if playingCustomDraft && draftIsVerified}
+                  <button
+                    class="ed-btn ed-md btn-purple span-2"
+                    disabled={publishingOnline}
+                    on:click={() => publishDraftToExplore(true)}
+                  >
+                    {publishingOnline ? '⏳ PUBLISHING...' : '🌍 PUBLISH TO WORLD & LOCAL'}
+                  </button>
+                  <button
+                    class="ed-btn ed-sm btn-blue span-2"
+                    disabled={publishingOnline}
+                    on:click={() => publishDraftToExplore(false)}
+                  >
+                    💾 PUBLISH LOCALLY ONLY
+                  </button>
+                {/if}
+                {#if !playingCustomDraft}
+                  <button class="ed-btn ed-md btn-green" on:click={playNextPresetStage}>▶ NEXT STAGE</button>
+                {/if}
+                {#if state.lastReplay}
+                  <button class="ed-btn ed-md btn-cyan" on:click={openLastReplay}>🎬 WATCH REPLAY</button>
+                {/if}
               {/if}
               <button class="ed-btn ed-md btn-orange" on:click={retryPlay}>↻ PLAY AGAIN</button>
               <button class="ed-btn ed-md btn-purple" on:click={openExplore}>🌍 EXPLORE</button>
@@ -1499,6 +1994,9 @@
           placeholder="Hero Name"
           aria-label="Hero name"
         />
+        <button class="ed-btn ed-xs btn-magenta" on:click={() => { dashAudio.play('button'); showAiDrawModal = true }}>
+          ✨ AI DRAW
+        </button>
         <button class="ed-btn ed-xs btn-purple" on:click={() => { dashAudio.play('button'); showHeroPresets = true }}>
           ★ PRESETS
         </button>
@@ -1565,6 +2063,9 @@
               TOOL: {COLOR_NAMES[selectedHeroColor]}
             </div>
           </div>
+          <button class="ed-btn ed-sm btn-magenta" on:click={() => { dashAudio.play('button'); showAiDrawModal = true }}>
+            ✨ AI DRAW
+          </button>
           <button class="ed-btn ed-sm btn-orange" on:click={saveCurrentHero}>💾 SAVE HERO</button>
           <button class="ed-btn ed-sm btn-green" on:click={() => startPlayStage(activeStage, { returnTo: 'title' })}>
             ▶ PLAY
@@ -1572,6 +2073,51 @@
           <button class="ed-btn ed-sm btn-blue" on:click={openStageEditor}>🧱 DRAW STAGE</button>
         </div>
       </div>
+
+      {#if showAiDrawModal}
+        <div class="modal-backdrop" on:click|self={() => (showAiDrawModal = false)} role="presentation">
+          <div class="ed-sheet magic-sheet">
+            <div class="sheet-head">
+              <h2 class="sheet-title">✨ AI / MAGIC DRAW</h2>
+              <button class="ed-btn ed-xs btn-slate" on:click={() => (showAiDrawModal = false)}>✕ CLOSE</button>
+            </div>
+            <p class="sheet-sub">Type anything (even with a color like "Purple Dragon"!) or tap a chip below:</p>
+            <form
+              class="ai-form"
+              on:submit|preventDefault={() => runAiHeroDraw()}
+            >
+              <input
+                class="name-input ai-prompt-input"
+                type="text"
+                maxlength="48"
+                placeholder="e.g. Blue Dragon, Cute Shark, Space Cat..."
+                bind:value={aiPromptInput}
+                disabled={aiGenerating}
+                aria-label="AI Draw prompt"
+              />
+              <button
+                type="submit"
+                class="ed-btn ed-sm btn-magenta"
+                disabled={aiGenerating || !aiPromptInput.trim()}
+              >
+                {aiGenerating ? '✨ DRAWING...' : '✨ DRAW'}
+              </button>
+            </form>
+            <div class="chip-grid" role="group" aria-label="Quick hero ideas">
+              {#each QUICK_HERO_PROMPTS as chip}
+                <button
+                  type="button"
+                  class="magic-chip"
+                  disabled={aiGenerating}
+                  on:click={() => runAiHeroDraw(chip)}
+                >
+                  ✨ {chip}
+                </button>
+              {/each}
+            </div>
+          </div>
+        </div>
+      {/if}
 
       {#if showHeroPresets}
         <div class="modal-backdrop" on:click|self={() => (showHeroPresets = false)} role="presentation">
@@ -1581,10 +2127,10 @@
               <button class="ed-btn ed-xs btn-slate" on:click={() => (showHeroPresets = false)}>✕ CLOSE</button>
             </div>
             <div class="hero-gallery-grid">
-              {#each PRESET_HEROES as preset}
-                <button class="hero-card" on:click={() => selectPresetHero(preset)}>
+              {#each availablePresetHeroes as preset}
+                <button class="hero-card" class:reward-card={Boolean(preset.rewardId)} on:click={() => selectPresetHero(preset)}>
                   <div class="hero-thumb">{@html heroGridToSvg(preset.grid)}</div>
-                  <span>{preset.name}</span>
+                  <span>{preset.rewardId ? '🌟 ' : ''}{preset.name}</span>
                 </button>
               {/each}
               {#each state.savedHeroes as saved}
@@ -1615,6 +2161,13 @@
           aria-label="Stage name"
         />
         <button
+          class="ed-btn ed-xs btn-magenta"
+          on:click={() => { dashAudio.play('button'); showMagicStageModal = true }}
+          title="Generate a guaranteed-beatable stage"
+        >
+          ✨ MAGIC STAGE
+        </button>
+        <button
           class="ed-btn ed-xs"
           class:btn-purple={showStageSettings}
           class:btn-cyan={!showStageSettings}
@@ -1633,9 +2186,10 @@
           class="ed-btn ed-xs"
           class:btn-purple={draftIsVerified}
           class:btn-gray={!draftIsVerified}
-          on:click={publishDraftToExplore}
+          disabled={publishingOnline}
+          on:click={() => publishDraftToExplore(publishAlsoOnline)}
         >
-          {draftIsVerified ? '✓ PUBLISH' : '🔒 PUBLISH'}
+          {draftIsVerified ? (publishingOnline ? '⏳...' : '✓ PUBLISH') : '🔒 PUBLISH'}
         </button>
       </div>
 
@@ -1685,18 +2239,63 @@
             </div>
             <div class="theme-row">
               <span class="step-lbl">THEME</span>
-              {#each THEME_ORDER as th}
+              {#each availableThemes as th}
                 <button
                   class="mini-pill"
                   class:active={state.draftStage.theme === th}
                   style="border-bottom: 3px solid {THEMES[th].grassTop}"
                   on:click={() => setStageTheme(th)}
                 >
-                  {THEMES[th].name}
+                  {th === 'galaxy' ? '🌌 ' : ''}{THEMES[th].name}
                 </button>
               {/each}
+              <label class="online-toggle-lbl">
+                <input type="checkbox" bind:checked={publishAlsoOnline} />
+                <span>🌍 World</span>
+              </label>
               <button class="mini-pill danger-pill" on:click={clearStage}>🗑 CLEAR</button>
               <button class="mini-pill" on:click={() => openShareForStage(state.draftStage)}>🔗 SHARE</button>
+            </div>
+          </div>
+        {/if}
+
+        {#if showMagicStageModal}
+          <div class="modal-backdrop" on:click|self={() => (showMagicStageModal = false)} role="presentation">
+            <div class="ed-sheet compact-sheet">
+              <div class="sheet-head">
+                <h2 class="sheet-title">✨ MAGIC STAGE</h2>
+                <button class="ed-btn ed-xs btn-slate" on:click={() => (showMagicStageModal = false)}>✕ CLOSE</button>
+              </div>
+              <p class="sheet-sub">
+                Generates a guaranteed-beatable rhythmic stage ({state.draftStage.length} tiles · {THEMES[state.draftStage.theme]?.name || 'Sunny'})!
+              </p>
+              <div class="magic-opts">
+                <div class="magic-opt-row">
+                  <span class="step-lbl">DIFFICULTY</span>
+                  {#each ['Easy', 'Medium', 'Hard'] as diff}
+                    <button
+                      class="mini-pill"
+                      class:active={magicDifficulty === diff}
+                      on:click={() => { magicDifficulty = diff; dashAudio.play('button') }}
+                    >
+                      {diff}
+                    </button>
+                  {/each}
+                </div>
+                <div class="magic-opt-row">
+                  <span class="step-lbl">PORTALS (SHIP &amp; GRAVITY)</span>
+                  <button
+                    class="mini-pill"
+                    class:active={magicIncludePortals}
+                    on:click={() => { magicIncludePortals = !magicIncludePortals; dashAudio.play('button') }}
+                  >
+                    {magicIncludePortals ? '🚀 ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
+              <button class="ed-btn ed-md btn-magenta" style="width: 100%; margin-top: 10px" on:click={runMagicStageGen}>
+                ✨ GENERATE BEATABLE STAGE
+              </button>
             </div>
           </div>
         {/if}
@@ -1767,16 +2366,26 @@
           <button class="ed-btn ed-xs" class:btn-orange={exploreTab === 'featured'} class:btn-slate={exploreTab !== 'featured'} on:click={() => setExploreTab('featured')}>
             FEATURED
           </button>
+          <button class="ed-btn ed-xs" class:btn-emerald={exploreTab === 'online'} class:btn-slate={exploreTab !== 'online'} on:click={() => setExploreTab('online')}>
+            🌍 ONLINE {onlineLoading ? '…' : onlineOffline ? '(OFF)' : `(${onlineStages.length})`}
+          </button>
           <button class="ed-btn ed-xs" class:btn-orange={exploreTab === 'mine'} class:btn-slate={exploreTab !== 'mine'} on:click={() => setExploreTab('mine')}>
             MY STAGES ({state.publishedStages.length})
           </button>
         </div>
-        <button
-          class="ed-btn ed-xs btn-cyan"
-          on:click={() => { dashAudio.play('button'); exploreView = exploreView === 'feed' ? 'grid' : 'feed' }}
-        >
-          {exploreView === 'feed' ? '▦ GRID' : '▶ FEED'}
-        </button>
+        <div class="hud-right">
+          {#if exploreTab === 'online'}
+            <button class="ed-btn ed-xs btn-blue" disabled={onlineLoading} on:click={() => loadOnlineFeed(false)} title="Refresh Online World">
+              ↻
+            </button>
+          {/if}
+          <button
+            class="ed-btn ed-xs btn-cyan"
+            on:click={() => { dashAudio.play('button'); exploreView = exploreView === 'feed' ? 'grid' : 'feed' }}
+          >
+            {exploreView === 'feed' ? '▦ GRID' : '▶ FEED'}
+          </button>
+        </div>
       </div>
 
       {#if exploreView === 'feed'}
@@ -1795,6 +2404,10 @@
                 <span class="rail-ico">♥</span>
                 <span class="rail-lbl">{getStageLikesCount(currentExploreStage)}</span>
               </button>
+              <button class="rail-btn board-rail-btn" on:click={() => openStageBoard(currentExploreStage)}>
+                <span class="rail-ico">🏆</span>
+                <span class="rail-lbl">BOARD</span>
+              </button>
               <button
                 class="rail-btn"
                 on:click={() => openReplay(currentExploreStage, currentExploreStage.replayTicks, currentExploreStage.heroGrid, 'explore')}
@@ -1810,6 +2423,12 @@
                 <span class="rail-ico">🔗</span>
                 <span class="rail-lbl">SHARE</span>
               </button>
+              {#if currentExploreStage.isUserStage || currentExploreStage.isMine}
+                <button class="rail-btn danger-rail-btn" on:click={() => deleteUserStage(currentExploreStage)}>
+                  <span class="rail-ico">🗑</span>
+                  <span class="rail-lbl">DEL</span>
+                </button>
+              {/if}
             </div>
 
             <!-- Bottom overlay info + PLAY CTA -->
@@ -1819,6 +2438,9 @@
                   <span class="diff-pill diff-{currentExploreStage.difficulty.toLowerCase()}">
                     {currentExploreStage.difficulty}
                   </span>
+                  {#if currentExploreStage.isOnline}
+                    <span class="meta-pill online-pill">🌍 WORLD</span>
+                  {/if}
                   <span class="meta-pill">{THEMES[currentExploreStage.theme]?.name || 'Sunny'}</span>
                   <span class="meta-pill">{safeExploreIndex + 1} / {filteredExplore.length}</span>
                 </div>
@@ -1839,12 +2461,27 @@
         {:else}
           <div class="empty-explore">
             <div class="ed-sheet compact-sheet">
-              <h2 class="sheet-title">NO CUSTOM STAGES YET</h2>
-              <p class="sheet-sub">Build a stage in Draw Stage, beat it in Playtest, and publish it here — or import a friend's code!</p>
-              <div class="sheet-btn-grid">
-                <button class="ed-btn ed-md btn-blue" on:click={openStageEditor}>🧱 DRAW STAGE</button>
-                <button class="ed-btn ed-md btn-cyan" on:click={() => openShareForStage(state.draftStage)}>🔗 IMPORT CODE</button>
-              </div>
+              {#if exploreTab === 'online'}
+                <h2 class="sheet-title">{onlineLoading ? '🌍 LOADING WORLD...' : onlineOffline ? '🌍 WORLD OFFLINE' : '🌍 NO ONLINE STAGES YET'}</h2>
+                <p class="sheet-sub">
+                  {onlineLoading
+                    ? 'Connecting to EditDash World...'
+                    : onlineOffline
+                      ? (onlineStatusMsg || 'Could not reach EditDash World right now. Featured & Local stages work 100% offline!')
+                      : 'Be the first to publish a stage to EditDash World!'}
+                </p>
+                <div class="sheet-btn-grid">
+                  <button class="ed-btn ed-md btn-blue" disabled={onlineLoading} on:click={() => loadOnlineFeed(false)}>↻ RETRY</button>
+                  <button class="ed-btn ed-md btn-green" on:click={() => setExploreTab('featured')}>★ FEATURED</button>
+                </div>
+              {:else}
+                <h2 class="sheet-title">NO CUSTOM STAGES YET</h2>
+                <p class="sheet-sub">Build a stage in Draw Stage, beat it in Playtest, and publish it here — or import a friend's code!</p>
+                <div class="sheet-btn-grid">
+                  <button class="ed-btn ed-md btn-blue" on:click={openStageEditor}>🧱 DRAW STAGE</button>
+                  <button class="ed-btn ed-md btn-cyan" on:click={() => openShareForStage(state.draftStage)}>🔗 IMPORT CODE</button>
+                </div>
+              {/if}
             </div>
           </div>
         {/if}
@@ -1852,7 +2489,10 @@
         <!-- GRID VIEW -->
         <div class="explore-grid-sheet">
           <div class="grid-head">
-            <span class="grid-count">{filteredExplore.length} STAGES</span>
+            <span class="grid-count">
+              {filteredExplore.length} STAGES
+              {#if exploreTab === 'online' && onlineOffline} · (Offline){/if}
+            </span>
             <button class="ed-btn ed-xs btn-cyan" on:click={() => openShareForStage(currentExploreStage || state.draftStage)}>
               🔗 SHARE / IMPORT
             </button>
@@ -1868,22 +2508,118 @@
                     </span>
                   </div>
                   <div class="grid-card-body">
-                    <div class="grid-card-title">{st.name}</div>
+                    <div class="grid-card-title">{st.isOnline ? '🌍 ' : ''}{st.name}</div>
                     <div class="grid-card-meta">by {st.author} · Best {state.stats[st.id]?.bestPct || 0}%</div>
                     <div class="grid-card-actions">
                       <button class="ed-btn ed-xs btn-green" on:click={() => startPlayStage(st, { returnTo: 'explore' })}>▶ PLAY</button>
-                      <button class="ed-btn ed-xs btn-orange" on:click={() => { exploreIndex = idx; exploreView = 'feed'; initExploreFeedSim() }}>🎬 WATCH</button>
-                      <button class="ed-btn ed-xs btn-blue" on:click={() => remixStage(st)}>✏️</button>
+                      <button class="ed-btn ed-xs btn-orange" on:click={() => openStageBoard(st)} title="Leaderboard & Ghosts">🏆</button>
+                      <button class="ed-btn ed-xs btn-cyan" on:click={() => { exploreIndex = idx; exploreView = 'feed'; initExploreFeedSim() }} title="Watch Auto-Replay">🎬</button>
+                      <button class="ed-btn ed-xs btn-blue" on:click={() => remixStage(st)} title="Remix">✏️</button>
                     </div>
                   </div>
                 </div>
               {/each}
             </div>
           {:else}
-            <p class="sheet-sub" style="padding: 1.5rem">No stages in this tab yet — build one in Draw Stage!</p>
+            <p class="sheet-sub" style="padding: 1.5rem">
+              {exploreTab === 'online'
+                ? (onlineOffline ? 'World server is offline right now — switch to Featured or All to play!' : 'No online stages yet!')
+                : 'No stages in this tab yet — build one in Draw Stage!'}
+            </p>
           {/if}
         </div>
       {/if}
+    </div>
+  {/if}
+
+  <!-- Leaderboard & Top Ghosts Modal Sheet -->
+  {#if showBoardModal && boardStage}
+    <div class="modal-backdrop" on:click|self={() => (showBoardModal = false)} role="presentation">
+      <div class="ed-sheet board-sheet">
+        <div class="sheet-head">
+          <h2 class="sheet-title">🏆 {boardStage.name}</h2>
+          <button class="ed-btn ed-xs btn-slate" on:click={() => (showBoardModal = false)}>✕ CLOSE</button>
+        </div>
+
+        {#if boardLoading}
+          <p class="sheet-sub">Loading leaderboard &amp; ghosts...</p>
+        {:else}
+          {#if boardOffline}
+            <div class="offline-note">
+              🌍 World leaderboard is offline right now — race the verified stage ghost below!
+            </div>
+          {/if}
+
+          {#if boardEntries.length}
+            <div class="board-list">
+              {#each boardEntries as entry, i}
+                <div class="board-row" class:top-rank={i === 0}>
+                  <span class="board-rank">#{entry.rank || i + 1}</span>
+                  <div class="board-player">
+                    <div class="board-name">{entry.playerName}</div>
+                    <div class="board-meta">
+                      {'★'.repeat(Math.min(3, entry.stars))}{'☆'.repeat(Math.max(0, 3 - entry.stars))}
+                      {#if entry.ticks > 0} · {(entry.ticks * DT).toFixed(2)}s{/if}
+                    </div>
+                  </div>
+                  <div class="board-actions">
+                    {#if entry.replayTicks?.length}
+                      <button class="ed-btn ed-xs btn-purple" on:click={() => raceGhostEntry(boardStage, entry)}>
+                        👻 RACE
+                      </button>
+                      <button
+                        class="ed-btn ed-xs btn-cyan"
+                        on:click={() => { showBoardModal = false; openReplay(boardStage, entry.replayTicks, entry.heroGrid, 'explore') }}
+                      >
+                        🎬
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <div class="board-list">
+              {#if boardStage.replayTicks?.length}
+                <div class="board-row top-rank">
+                  <span class="board-rank">#1</span>
+                  <div class="board-player">
+                    <div class="board-name">{boardStage.topGhostName || boardStage.author} (Verified Ghost)</div>
+                    <div class="board-meta">★★★ · Official Verified Run</div>
+                  </div>
+                  <div class="board-actions">
+                    <button class="ed-btn ed-xs btn-purple" on:click={() => raceGhostEntry(boardStage, null)}>
+                      👻 RACE
+                    </button>
+                    <button
+                      class="ed-btn ed-xs btn-cyan"
+                      on:click={() => { showBoardModal = false; openReplay(boardStage, boardStage.replayTicks, boardStage.heroGrid, 'explore') }}
+                    >
+                      🎬
+                    </button>
+                  </div>
+                </div>
+              {/if}
+              <div class="board-row">
+                <span class="board-rank">YOU</span>
+                <div class="board-player">
+                  <div class="board-name">{state.playerName}</div>
+                  <div class="board-meta">
+                    Best {state.stats[boardStage.id]?.bestPct || 0}% ·
+                    {'★'.repeat(state.stats[boardStage.id]?.bestStars || 0)}{'☆'.repeat(3 - (state.stats[boardStage.id]?.bestStars || 0))}
+                  </div>
+                </div>
+                <button
+                  class="ed-btn ed-xs btn-green"
+                  on:click={() => { showBoardModal = false; startPlayStage(boardStage, { returnTo: 'explore' }) }}
+                >
+                  ▶ PLAY
+                </button>
+              </div>
+            </div>
+          {/if}
+        {/if}
+      </div>
     </div>
   {/if}
 
@@ -2032,6 +2768,8 @@
   .ed-xs { font-size: 0.82rem; padding: 4px 10px; border-width: 3px; border-bottom-width: 5px; border-radius: 11px; }
 
   .btn-green { background: #5cc14f; }
+  .btn-emerald { background: #00c853; }
+  .btn-magenta { background: #e91e63; }
   .btn-blue { background: #29a3f2; }
   .btn-orange { background: #ff9800; }
   .btn-purple { background: #9c27b0; }
@@ -3063,6 +3801,202 @@
     font-size: 0.92rem;
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
     pointer-events: none;
+  }
+
+  /* ======================================================================== */
+  /* Practice Mode, Portals HUD, AI/Magic Draw & Leaderboard Sheets           */
+  /* ======================================================================== */
+  .hud-mode-tag {
+    border: 3px solid #ffffff;
+    border-radius: 11px;
+    padding: 2px 8px;
+    font-size: 0.78rem;
+    color: #ffffff;
+  }
+
+  .mode-ship { background: #e91e63; }
+  .mode-grav { background: #ff9800; }
+  .mode-ghost { background: #7b1fa2; }
+
+  .progress-fill.practice-fill {
+    background: linear-gradient(90deg, #00e676, #69f0ae);
+  }
+
+  .practice-bar {
+    pointer-events: auto;
+    align-self: center;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: rgba(15, 23, 42, 0.62);
+    border: 3px solid #69f0ae;
+    border-radius: 16px;
+    padding: 5px 10px;
+    margin-bottom: 4px;
+  }
+
+  .cp-count-pill {
+    font-size: 0.85rem;
+    color: #69f0ae;
+    padding: 0 4px;
+  }
+
+  .magic-sheet,
+  .board-sheet {
+    width: min(520px, 95%);
+    text-align: left;
+  }
+
+  .ai-form {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+
+  .ai-prompt-input {
+    flex: 1;
+    width: auto;
+    padding: 7px 10px;
+    font-size: 0.96rem;
+  }
+
+  .chip-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .magic-chip {
+    font-family: 'Pixelify Sans', sans-serif;
+    background: #ffffff;
+    color: #37474f;
+    border: 2px solid #cfd8dc;
+    border-bottom-width: 4px;
+    border-radius: 12px;
+    padding: 5px 11px;
+    font-size: 0.85rem;
+    cursor: pointer;
+    transition: transform 0.08s ease, border-color 0.1s ease;
+  }
+
+  .magic-chip:hover:not(:disabled) {
+    border-color: #e91e63;
+    color: #ad1457;
+    transform: translateY(-1px);
+  }
+
+  .magic-opts {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: #ffffff;
+    border: 2px solid #cfd8dc;
+    border-radius: 14px;
+    padding: 10px 12px;
+  }
+
+  .magic-opt-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .online-toggle-lbl {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.78rem;
+    color: #37474f;
+    background: #ffffff;
+    border: 2px solid #cfd8dc;
+    border-radius: 8px;
+    padding: 2px 7px;
+    cursor: pointer;
+  }
+
+  .hero-card.reward-card {
+    border-color: #9c27b0;
+    background: linear-gradient(135deg, #f3e5f5, #fff8e1);
+  }
+
+  .board-rail-btn {
+    background: rgba(245, 127, 23, 0.88);
+  }
+
+  .danger-rail-btn {
+    background: rgba(198, 40, 40, 0.85);
+  }
+
+  .online-pill {
+    background: #00c853;
+    color: #ffffff;
+  }
+
+  .offline-note {
+    background: #fff8e1;
+    border: 2px solid #ffe082;
+    color: #5d4037;
+    border-radius: 12px;
+    padding: 7px 10px;
+    font-size: 0.84rem;
+    margin-bottom: 10px;
+  }
+
+  .board-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 300px;
+    overflow-y: auto;
+  }
+
+  .board-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: #ffffff;
+    border: 2px solid #cfd8dc;
+    border-radius: 14px;
+    padding: 8px 10px;
+  }
+
+  .board-row.top-rank {
+    border-color: #fdd835;
+    background: #fffde7;
+  }
+
+  .board-rank {
+    min-width: 34px;
+    font-size: 0.95rem;
+    color: #f57f17;
+    text-align: center;
+  }
+
+  .board-player {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .board-name {
+    font-size: 0.95rem;
+    color: #263238;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .board-meta {
+    font-size: 0.78rem;
+    color: #607d8b;
+  }
+
+  .board-actions {
+    display: flex;
+    gap: 5px;
+    align-items: center;
   }
 
   /* ======================================================================== */

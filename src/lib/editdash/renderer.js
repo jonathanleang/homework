@@ -9,30 +9,85 @@ import { DEBRIS_LIFETIME, GRID_ROWS } from './dashSim.js'
 
 /**
  * Draws a 12x12 pixel hero centered at (cx, cy) with side length `size` and clockwise angleDeg.
+ * Supports optional Ship/Jetpack flame & cradle and inverted gravity vertical flip.
  */
-export function drawHero(ctx, grid, cx, cy, size, angleDeg = 0, alpha = 1.0) {
+export function drawHero(ctx, grid, cx, cy, size, angleDeg = 0, alpha = 1.0, options = {}) {
   if (!Array.isArray(grid) || !grid.length || alpha <= 0) return
+  const { mode = 'cube', gravityDir = 1, thrusting = false, timeSec = 0 } = options
   const n = grid.length
   const cell = size / n
   ctx.save()
   ctx.globalAlpha = alpha
   ctx.translate(cx, cy)
   if (angleDeg) ctx.rotate((angleDeg * Math.PI) / 180)
-  const half = size * 0.5
+  if (gravityDir === -1) {
+    ctx.scale(1, -1)
+  }
+
+  // Ship / Jetpack pixel flame & cradle rendered behind/under hero
+  if (mode === 'ship') {
+    const p = Math.max(2, Math.round(size / 12))
+    const half = size * 0.5
+    const flick = Math.sin(timeSec * 42) * 0.5 + 0.5
+
+    // Animated pixel jetpack flame shooting behind the hero
+    const flameLen = thrusting
+      ? size * (0.68 + flick * 0.36)
+      : size * (0.24 + flick * 0.14)
+    const flameY = half * 0.08
+    // Outer red/orange glow pixels
+    ctx.fillStyle = thrusting ? '#ff5722' : '#ff9800'
+    ctx.fillRect(-half - flameLen * 0.85, flameY - p * 2.1, flameLen * 0.85, p * 4.2)
+    ctx.fillRect(-half - flameLen, flameY - p * 1.1, flameLen * 0.32, p * 2.2)
+    // Mid yellow flame core
+    ctx.fillStyle = '#fdd835'
+    ctx.fillRect(-half - flameLen * 0.58, flameY - p * 1.35, flameLen * 0.58, p * 2.7)
+    // Hot white inner tip
+    if (thrusting) {
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(-half - flameLen * 0.28, flameY - p * 0.75, flameLen * 0.28, p * 1.5)
+    }
+
+    // Crisp pixel thruster pack & mini rocket wing
+    ctx.fillStyle = '#263238'
+    ctx.fillRect(-half - p * 2.2, -p * 2.6, p * 2.6, p * 5.6)
+    ctx.fillStyle = '#e91e63'
+    ctx.fillRect(-half - p * 1.8, -p * 2.1, p * 1.8, p * 4.6)
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(-half - p * 1.4, -p * 1.4, p * 0.8, p * 1.6)
+    // Under-skid sleek ship rail
+    ctx.fillStyle = '#263238'
+    ctx.fillRect(-half - p * 0.8, half - p * 0.4, size + p * 2.4, p * 2.0)
+    ctx.fillStyle = '#ff6ea8'
+    ctx.fillRect(-half - p * 0.4, half, size + p * 1.6, p * 1.1)
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(half + p * 0.4, half - p * 0.2, p * 1.2, p * 0.8)
+  }
+
+  const drawSize = mode === 'ship' ? size * 0.84 : size
+  const drawCell = drawSize / n
+  const half = drawSize * 0.5
+  const yOffset = mode === 'ship' ? -size * 0.06 : 0
+
   for (let r = 0; r < n; r++) {
     const row = grid[r]
     for (let c = 0; c < n; c++) {
       const idx = row[c]
       if (!idx) continue
       const hex = getColor(idx)
-      const x = -half + c * cell
-      const y = -half + r * cell
+      const x = -half + c * drawCell
+      const y = -half + yOffset + r * drawCell
       // EditBird 2 style pixel cell with subtle crisp inner bevel
       ctx.fillStyle = darkenHex(hex, 0.35)
-      ctx.fillRect(x, y, cell + 0.4, cell + 0.4)
+      ctx.fillRect(x, y, drawCell + 0.4, drawCell + 0.4)
       ctx.fillStyle = hex
-      const pad = Math.max(0.5, cell * 0.1)
-      ctx.fillRect(x + pad, y + pad, Math.max(1, cell - pad * 2 + 0.3), Math.max(1, cell - pad * 2 + 0.3))
+      const pad = Math.max(0.5, drawCell * 0.1)
+      ctx.fillRect(
+        x + pad,
+        y + pad,
+        Math.max(1, drawCell - pad * 2 + 0.3),
+        Math.max(1, drawCell - pad * 2 + 0.3)
+      )
     }
   }
   ctx.restore()
@@ -194,9 +249,140 @@ export function drawTile(ctx, type, colorIdx, px, py, tilePx, timeSec = 0, optio
       ctx.restore()
       break
     }
+    case 'ship':
+    case 'cube':
+    case 'grav_up':
+    case 'grav_down': {
+      drawPortalTile(ctx, type, px, py, tilePx, timeSec)
+      break
+    }
     default:
       break
   }
+}
+
+const PORTAL_STYLES = {
+  ship: { outer: '#e91e63', inner: '#ff80ab', glow: 'rgba(233, 30, 99, 0.34)', label: 'SHIP' },
+  cube: { outer: '#43a047', inner: '#a5d6a7', glow: 'rgba(67, 160, 71, 0.34)', label: 'CUBE' },
+  grav_up: { outer: '#ff9800', inner: '#fdd835', glow: 'rgba(253, 216, 53, 0.36)', label: '↑' },
+  grav_down: { outer: '#0288d1', inner: '#00e5ff', glow: 'rgba(0, 229, 255, 0.34)', label: '↓' },
+}
+
+/**
+ * Renders a distinctive glowing EditBird-styled pixel portal gate centered on the tile.
+ */
+function drawPortalTile(ctx, type, px, py, tilePx, timeSec) {
+  const st = PORTAL_STYLES[type] || PORTAL_STYLES.ship
+  const cx = px + tilePx * 0.5
+  const cy = py + tilePx * 0.5
+  const rx = tilePx * 0.42
+  const ry = tilePx * 0.92
+  const pulse = 1 + 0.06 * Math.sin(timeSec * 7.5 + px * 0.02)
+  const p = Math.max(2, Math.round(tilePx / 10))
+
+  ctx.save()
+  // Soft pulsing aura
+  ctx.fillStyle = st.glow
+  ctx.beginPath()
+  ctx.ellipse(cx, cy, rx * 1.45 * pulse, ry * 1.15 * pulse, 0, 0, Math.PI * 2)
+  ctx.fill()
+
+  // Chunky outer white pixel frame + colored portal ring
+  ctx.lineWidth = Math.max(3, tilePx * 0.14)
+  ctx.strokeStyle = '#ffffff'
+  ctx.beginPath()
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2)
+  ctx.stroke()
+
+  ctx.lineWidth = Math.max(2, tilePx * 0.09)
+  ctx.strokeStyle = st.outer
+  ctx.beginPath()
+  ctx.ellipse(cx, cy, rx * 0.86, ry * 0.9, 0, 0, Math.PI * 2)
+  ctx.stroke()
+
+  // Shimmering core interior
+  ctx.fillStyle = st.inner
+  ctx.globalAlpha = 0.42 + 0.16 * Math.sin(timeSec * 9)
+  ctx.beginPath()
+  ctx.ellipse(cx, cy, rx * 0.66, ry * 0.76, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.globalAlpha = 1
+
+  // Orbiting pixel sparkles around the portal rim
+  for (let i = 0; i < 4; i++) {
+    const a = timeSec * 3.4 + (i * Math.PI) / 2
+    const sx = cx + Math.cos(a) * rx * 1.05
+    const sy = cy + Math.sin(a) * ry * 0.96
+    ctx.fillStyle = i % 2 === 0 ? '#ffffff' : st.inner
+    ctx.fillRect(sx - p * 0.5, sy - p * 0.5, p, p)
+  }
+
+  // Distinct pixel emblem in portal center so kids immediately know what it does
+  ctx.fillStyle = '#ffffff'
+  if (type === 'ship') {
+    // Mini pixel rocket/jetpack icon pointing right
+    ctx.fillRect(cx - p * 2, cy - p, p * 3, p * 2)
+    ctx.fillRect(cx + p, cy - p * 0.5, p * 1.2, p)
+    ctx.fillStyle = '#fdd835'
+    ctx.fillRect(cx - p * 3.1, cy - p * 0.5, p * 1.2, p)
+  } else if (type === 'cube') {
+    // Mini pixel cube with cute eyes
+    ctx.fillRect(cx - p * 1.6, cy - p * 1.6, p * 3.2, p * 3.2)
+    ctx.fillStyle = '#263238'
+    ctx.fillRect(cx - p * 0.9, cy - p * 0.6, p * 0.7, p * 0.9)
+    ctx.fillRect(cx + p * 0.2, cy - p * 0.6, p * 0.7, p * 0.9)
+  } else if (type === 'grav_up') {
+    // Upward pixel arrow
+    ctx.fillRect(cx - p * 0.6, cy - p * 1.2, p * 1.2, p * 3.0)
+    ctx.fillRect(cx - p * 1.6, cy - p * 1.0, p * 3.2, p * 1.0)
+    ctx.fillRect(cx - p * 0.9, cy - p * 2.0, p * 1.8, p * 1.0)
+  } else if (type === 'grav_down') {
+    // Downward pixel arrow
+    ctx.fillRect(cx - p * 0.6, cy - p * 1.8, p * 1.2, p * 3.0)
+    ctx.fillRect(cx - p * 1.6, cy, p * 3.2, p * 1.0)
+    ctx.fillRect(cx - p * 0.9, cy + p * 1.0, p * 1.8, p * 1.0)
+  }
+
+  ctx.restore()
+}
+
+/**
+ * Draws a glowing emerald green Practice Mode pixel diamond checkpoint.
+ */
+function drawCheckpointDiamond(ctx, cx, cy, tilePx, timeSec, isLatest = false) {
+  const bob = Math.sin(timeSec * 5.2 + cx * 0.03) * tilePx * 0.07
+  const r = tilePx * (isLatest ? 0.34 : 0.26)
+  ctx.save()
+  ctx.translate(cx, cy + bob)
+  // Glow halo
+  ctx.fillStyle = isLatest ? 'rgba(0, 230, 118, 0.38)' : 'rgba(0, 230, 118, 0.2)'
+  ctx.beginPath()
+  ctx.arc(0, 0, r * 1.55, 0, Math.PI * 2)
+  ctx.fill()
+
+  // Crisp pixel diamond
+  ctx.beginPath()
+  ctx.moveTo(0, -r)
+  ctx.lineTo(r * 0.82, 0)
+  ctx.lineTo(0, r)
+  ctx.lineTo(-r * 0.82, 0)
+  ctx.closePath()
+  ctx.fillStyle = isLatest ? '#00e676' : '#69f0ae'
+  ctx.fill()
+  ctx.lineWidth = Math.max(2, tilePx * 0.065)
+  ctx.strokeStyle = '#ffffff'
+  ctx.stroke()
+
+  // Inner shine facet
+  ctx.beginPath()
+  ctx.moveTo(0, -r * 0.55)
+  ctx.lineTo(r * 0.38, 0)
+  ctx.lineTo(0, r * 0.55)
+  ctx.lineTo(-r * 0.38, 0)
+  ctx.closePath()
+  ctx.fillStyle = '#e8f5e9'
+  ctx.fill()
+  ctx.restore()
 }
 
 /**
@@ -232,6 +418,8 @@ export function renderGameWorld(ctx, {
   sim,
   ghostSim = null,
   heroGrid,
+  ghostHeroGrid = null,
+  checkpoints = [],
   debris = [],
   particles = [],
   timeSec = 0,
@@ -240,17 +428,33 @@ export function renderGameWorld(ctx, {
 }) {
   const groundShare = 0.14
   const groundY = Math.round(height * (1 - groundShare))
-  const tilePx = Math.max(26, Math.min(54, Math.floor((groundY - 12) / 9.2)))
+  const tiles = sim.stage.tiles
+  const hasPortalOrCeiling = sim.mode === 'ship' || sim.gravityDir === -1 || tiles.some(
+    (t) => t[2] === 'ship' || t[2] === 'grav_up' || t[2] === 'grav_down' || t[1] >= 8
+  )
+  const tilePx = hasPortalOrCeiling
+    ? Math.max(22, Math.min(46, Math.floor((groundY - 46) / GRID_ROWS)))
+    : Math.max(26, Math.min(54, Math.floor((groundY - 12) / 9.2)))
   const leadCols = Math.max(3.0, Math.min(5.2, (width / tilePx) * 0.24))
   const cameraX = cameraXOverride !== null ? cameraXOverride : Math.max(0, sim.x - leadCols)
 
   // 1. Scenery backdrop
   drawScenery(ctx, width, height, groundY, cameraX * tilePx, timeSec, sim.stage.theme)
 
+  // Optional glowing safe ceiling boundary beam when stage uses Ship or Gravity portals
+  if (hasPortalOrCeiling) {
+    const ceilY = groundY - GRID_ROWS * tilePx
+    ctx.save()
+    ctx.fillStyle = sim.gravityDir === -1 ? 'rgba(253, 216, 53, 0.26)' : 'rgba(255, 255, 255, 0.18)'
+    ctx.fillRect(0, Math.max(0, ceilY - 6), width, 6)
+    ctx.fillStyle = sim.gravityDir === -1 ? '#fdd835' : 'rgba(255, 255, 255, 0.72)'
+    ctx.fillRect(0, Math.max(0, ceilY - 2), width, 2.5)
+    ctx.restore()
+  }
+
   // 2. Visible tiles
   const minCol = Math.floor(cameraX) - 2
   const maxCol = Math.ceil(cameraX + width / tilePx) + 2
-  const tiles = sim.stage.tiles
   let hasGoalTile = false
   for (let i = 0; i < tiles.length; i++) {
     const [col, row, type, colorIdx] = tiles[i]
@@ -269,6 +473,17 @@ export function renderGameWorld(ctx, {
     drawTile(ctx, 'goal', 5, (sim.stage.goalCol - cameraX) * tilePx, groundY - tilePx, tilePx, timeSec)
   }
 
+  // 2b. Practice Mode checkpoints (glowing green pixel diamonds)
+  if (Array.isArray(checkpoints) && checkpoints.length) {
+    for (let i = 0; i < checkpoints.length; i++) {
+      const cp = checkpoints[i]
+      if (cp.x < minCol - 1 || cp.x > maxCol + 1) continue
+      const sx = (cp.x - cameraX + 0.5) * tilePx
+      const sy = groundY - (cp.y + 0.5) * tilePx
+      drawCheckpointDiamond(ctx, sx, sy, tilePx, timeSec, i === checkpoints.length - 1)
+    }
+  }
+
   // 3. Trail dots behind player
   if (sim.status === 'playing' && sim.trail?.length) {
     for (let i = 0; i < sim.trail.length; i++) {
@@ -276,7 +491,11 @@ export function renderGameWorld(ctx, {
       const frac = (i + 1) / sim.trail.length
       const sx = (pt.x - cameraX) * tilePx
       const sy = groundY - pt.y * tilePx
-      ctx.fillStyle = `rgba(255, 255, 255, ${(frac * 0.35).toFixed(2)})`
+      ctx.fillStyle = pt.mode === 'ship'
+        ? `rgba(255, 193, 7, ${(frac * 0.45).toFixed(2)})`
+        : pt.gravityDir === -1
+          ? `rgba(0, 229, 255, ${(frac * 0.42).toFixed(2)})`
+          : `rgba(255, 255, 255, ${(frac * 0.35).toFixed(2)})`
       const r = tilePx * 0.14 * frac
       ctx.fillRect(sx - r, sy - r, r * 2, r * 2)
     }
@@ -286,14 +505,24 @@ export function renderGameWorld(ctx, {
   if (ghostSim && ghostSim.status !== 'crashed') {
     const gx = (ghostSim.x - cameraX + 0.5) * tilePx
     const gy = groundY - (ghostSim.y + 0.5) * tilePx
-    drawHero(ctx, heroGrid, gx, gy, tilePx, ghostSim.angle, 0.4)
+    drawHero(ctx, ghostHeroGrid || heroGrid, gx, gy, tilePx, ghostSim.angle, 0.4, {
+      mode: ghostSim.mode,
+      gravityDir: ghostSim.gravityDir,
+      thrusting: ghostSim.thrusting,
+      timeSec,
+    })
   }
 
   // 5. Player hero (hidden after crash while debris explodes)
   if (sim.status !== 'crashed') {
     const hx = (sim.x - cameraX + 0.5) * tilePx
     const hy = groundY - (sim.y + 0.5) * tilePx
-    drawHero(ctx, heroGrid, hx, hy, tilePx, sim.angle, 1.0)
+    drawHero(ctx, heroGrid, hx, hy, tilePx, sim.angle, 1.0, {
+      mode: sim.mode,
+      gravityDir: sim.gravityDir,
+      thrusting: sim.thrusting,
+      timeSec,
+    })
   }
 
   // 6. Crash debris & victory sparkles

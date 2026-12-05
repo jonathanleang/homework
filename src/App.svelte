@@ -19,6 +19,7 @@
   import EditDashGame from './lib/EditDashGame.svelte'
   import EditTrackGame from './lib/EditTrackGame.svelte'
   import EditClimbGame from './lib/EditClimbGame.svelte'
+  import EditCraftGame from './lib/EditCraftGame.svelte'
   import SpellGame from './lib/SpellGame.svelte'
   import ClockGame from './lib/ClockGame.svelte'
   import StickerBook from './lib/StickerBook.svelte'
@@ -54,6 +55,7 @@
     { view: 'editdash', title: 'EditDash', desc: 'Draw heroes & dash stages!', art: 'art/art-editdash.png', emoji: '⚡', accent: '#f97316' },
     { view: 'edittrack', title: 'EditTrack', desc: 'Draw cars & race tracks!', art: 'art/art-edittrack.png', emoji: '🏎️', accent: '#ef4444' },
     { view: 'editclimb', title: 'EditClimb', desc: 'Draw heroes & climb towers!', art: 'art/art-editclimb.png', emoji: '🪜', accent: '#22c55e' },
+    { view: 'editcraft', title: 'EditCraft 3D', desc: 'Build 3D blocks, vehicles & AI!', art: 'art/art-editcraft.png', emoji: '🧱', accent: '#06b6d4' },
     { view: 'find', title: 'Find the Star', desc: 'Tap the star in the grid', art: 'art/art-arcade.png', emoji: '⭐', accent: '#eab308' },
     { view: 'wheel', title: 'Spin the Wheel', desc: 'Set numbers and spin', art: 'art/art-arcade.png', emoji: '🎡', accent: '#ec4899' },
     { view: 'memory', title: 'Memory Cards', desc: 'Match the animals', art: 'art/art-memory.png', emoji: '🃏', accent: '#10b981' },
@@ -348,6 +350,8 @@
           <EditTrackGame />
         {:else if view === 'editclimb'}
           <EditClimbGame />
+        {:else if view === 'editcraft'}
+          <EditCraftGame />
         {:else if view === 'clock'}
           <ClockGame />
         {:else if view === 'spell'}

@@ -1,0 +1,1878 @@
+<script>
+  import { onMount, onDestroy, tick } from 'svelte'
+  import { COLORS, NAMES as COLOR_NAMES, UI_ORDER } from './editdash/palette.js'
+  import {
+    HOTBAR_ITEMS,
+    SHAPE_BY_ID,
+    blockKey,
+    normalizeBlocks,
+    rotateBlocksY,
+    mirrorBlocksX,
+    suggestRealm,
+    buildShapeIconSvg,
+  } from './editcraft/shapes.js'
+  import { PRESET_BLUEPRINTS } from './editcraft/presets.js'
+  import { DT, REALM_INFO, createSimState, stepSim } from './editcraft/vehiclePhysics.js'
+  import { QUICK_AI_PROMPTS, generateLocalCraft } from './editcraft/aiFallback.js'
+  import {
+    loadState,
+    saveState,
+    encodeShareCode,
+    decodeShareCode,
+  } from './editcraft/storage.js'
+  import {
+    requestAiCraft,
+    fetchCraftWorldFeed,
+    publishCraftBuild,
+    likeCraftBuild,
+    unlikeCraftBuild,
+    deleteCraftBuild,
+  } from './editcraft/api.js'
+  import { craftAudio } from './editcraft/sfx.js'
+
+  // ==========================================================================
+  // Persisted State
+  // ==========================================================================
+  let state = loadState()
+  craftAudio.setSoundEnabled(state.settings.sound)
+
+  function persist() {
+    saveState(state)
+    state = state
+  }
+
+  // Palette swatches (exclude 0 Eraser since hotbar has its own Break slot)
+  const PALETTE_SWATCHES = UI_ORDER.filter((idx) => idx !== 0)
+
+  // ==========================================================================
+  // Editor & Mode State
+  // ==========================================================================
+  let mode = 'build' // 'build' | 'play'
+  let activeRealm = state.currentBuild.realm || 'land'
+  let buildName = state.currentBuild.name || 'Turbo Buggy'
+  let blocks = normalizeBlocks(state.currentBuild.blocks)
+
+  let selectedShape = 'box'
+  let selectedColor = 1
+  let selectedRot = 0
+
+  let undoStack = []
+  let redoStack = []
+
+  // Status & badges
+  let toastMsg = ''
+  let toastTimer = null
+  let aiBadgeText = ''
+
+  function showToast(msg, ms = 2400) {
+    toastMsg = msg
+    if (toastTimer) clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => {
+      toastMsg = ''
+    }, ms)
+  }
+
+  function emitStars(amount, reason = 'EditCraft 3D') {
+    if (typeof window === 'undefined') return
+    try {
+      window.dispatchEvent(new CustomEvent('homework:earn-stars', { detail: { amount, reason } }))
+    } catch {
+      // Ignore outside browser
+    }
+  }
+
+  $: suggestedRealm = suggestRealm(blocks)
+  $: suggestedInfo = REALM_INFO[suggestedRealm] || REALM_INFO.land
+  $: activeRealmInfo = REALM_INFO[activeRealm] || REALM_INFO.land
+
+  // Dynamic hotbar SVG icons tinted with the currently selected crayon color
+  $: hotbarIcons = Object.fromEntries(
+    HOTBAR_ITEMS.map((item) => [
+      item.id,
+      buildShapeIconSvg(item.id, item.id === 'erase' ? 0 : selectedColor),
+    ])
+  )
+
+  // ==========================================================================
+  // 3D World & Physics Loop
+  // ==========================================================================
+  let canvasEl
+  let world = null
+  let sim = null
+  let simAccum = 0
+
+  // HUD live readouts
+  let hudSpeed = 0
+  let hudAlt = 0
+  let hudRings = 0
+  let hudTotalRings = 0
+  let allRingsBanner = false
+
+  // Controls (keyboard + multi-touch buttons)
+  let keys = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    boost: false,
+  }
+  let touchInput = {
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    boost: false,
+  }
+
+  function combinedInput() {
+    return {
+      forward: keys.forward || touchInput.forward,
+      backward: keys.backward || touchInput.backward,
+      left: keys.left || touchInput.left,
+      right: keys.right || touchInput.right,
+      up: keys.up || touchInput.up,
+      down: keys.down || touchInput.down,
+      boost: keys.boost || touchInput.boost,
+    }
+  }
+
+  function clearAllInputs() {
+    for (const k of Object.keys(keys)) {
+      keys[k] = false
+      touchInput[k] = false
+    }
+  }
+
+  function pushUndoSnapshot() {
+    undoStack = [...undoStack.slice(-29), blocks.map((b) => ({ ...b }))]
+    redoStack = []
+  }
+
+  function syncBlocksToWorld(animateDrop = false) {
+    state.currentBuild = {
+      name: buildName,
+      realm: suggestRealm(blocks),
+      blocks: blocks.map((b) => ({ ...b })),
+    }
+    persist()
+    world?.setBlocks(blocks, { animateDrop })
+  }
+
+  function handlePlaceBlock(newBlock) {
+    if (blocks.length >= 400) {
+      showToast('Max 400 blocks reached!')
+      return
+    }
+    pushUndoSnapshot()
+    const key = blockKey(newBlock.x, newBlock.y, newBlock.z)
+    const filtered = blocks.filter((b) => blockKey(b.x, b.y, b.z) !== key)
+    blocks = normalizeBlocks([...filtered, newBlock])
+    craftAudio.play('place')
+    syncBlocksToWorld(false)
+  }
+
+  function handleRemoveBlock(targetBlock) {
+    const key = blockKey(targetBlock.x, targetBlock.y, targetBlock.z)
+    const next = blocks.filter((b) => blockKey(b.x, b.y, b.z) !== key)
+    if (next.length === blocks.length) return
+    pushUndoSnapshot()
+    blocks = next
+    craftAudio.play('break')
+    syncBlocksToWorld(false)
+  }
+
+  function undo() {
+    if (undoStack.length === 0) return
+    redoStack = [...redoStack, blocks.map((b) => ({ ...b }))]
+    blocks = undoStack[undoStack.length - 1]
+    undoStack = undoStack.slice(0, -1)
+    craftAudio.play('button')
+    syncBlocksToWorld(false)
+  }
+
+  function redo() {
+    if (redoStack.length === 0) return
+    undoStack = [...undoStack, blocks.map((b) => ({ ...b }))]
+    blocks = redoStack[redoStack.length - 1]
+    redoStack = redoStack.slice(0, -1)
+    craftAudio.play('button')
+    syncBlocksToWorld(false)
+  }
+
+  function rotatePlacementOrCraft() {
+    selectedRot = (selectedRot + 1) % 4
+    world?.setTool(selectedShape, selectedColor, selectedRot)
+    craftAudio.play('rotate')
+    showToast(`Rotated ${selectedRot * 90}°`)
+  }
+
+  function rotateWholeCraft() {
+    if (blocks.length === 0) return
+    pushUndoSnapshot()
+    blocks = rotateBlocksY(blocks, 1)
+    craftAudio.play('rotate')
+    syncBlocksToWorld(false)
+    showToast('Turned creation 90°!')
+  }
+
+  function mirrorCraft() {
+    if (blocks.length === 0) return
+    pushUndoSnapshot()
+    blocks = mirrorBlocksX(blocks)
+    craftAudio.play('rotate')
+    syncBlocksToWorld(false)
+    showToast('Mirrored left ↔ right!')
+  }
+
+  function clearBuild() {
+    if (blocks.length === 0) return
+    pushUndoSnapshot()
+    blocks = []
+    buildName = 'New Craft'
+    aiBadgeText = ''
+    craftAudio.play('break')
+    syncBlocksToWorld(false)
+    showToast('Cleared build pad!')
+  }
+
+  function selectShape(shapeId) {
+    selectedShape = shapeId
+    const info = SHAPE_BY_ID[shapeId]
+    if (info && shapeId !== 'erase' && shapeId === 'glass' && selectedColor !== 6) {
+      selectedColor = 6
+    }
+    world?.setTool(selectedShape, selectedColor, selectedRot)
+    craftAudio.play('button')
+  }
+
+  function selectColor(colorIdx) {
+    selectedColor = colorIdx
+    if (selectedShape === 'erase') selectedShape = 'box'
+    world?.setTool(selectedShape, selectedColor, selectedRot)
+    craftAudio.play('button')
+  }
+
+  function toggleSound() {
+    state.settings.sound = !state.settings.sound
+    craftAudio.setSoundEnabled(state.settings.sound)
+    persist()
+    if (state.settings.sound) craftAudio.play('button')
+  }
+
+  // ==========================================================================
+  // Mode & Realm Switching
+  // ==========================================================================
+  function enterBuildMode() {
+    mode = 'build'
+    sim = null
+    allRingsBanner = false
+    clearAllInputs()
+    world?.setMode('build', activeRealm, null)
+    world?.setBlocks(blocks, { animateDrop: false })
+    world?.setTool(selectedShape, selectedColor, selectedRot)
+    craftAudio.play('button')
+  }
+
+  function enterPlayRealm(realmId) {
+    if (blocks.length === 0) {
+      showToast('Place some blocks or pick a preset first!')
+      return
+    }
+    mode = 'play'
+    activeRealm = REALM_INFO[realmId] ? realmId : suggestedRealm
+    clearAllInputs()
+    allRingsBanner = false
+    sim = createSimState(activeRealm, blocks)
+    simAccum = 0
+    hudSpeed = 0
+    hudAlt = Math.round(sim.y)
+    hudRings = 0
+    hudTotalRings = sim.rings.length
+    world?.setTownBuildings(state.townBuildings)
+    world?.setMode('play', activeRealm, sim)
+    craftAudio.play('launch')
+  }
+
+  function resetPlayPosition() {
+    if (mode !== 'play') return
+    enterPlayRealm(activeRealm)
+    showToast('Reset position!')
+  }
+
+  function handleWorldFrame(dt) {
+    if (mode !== 'play' || !sim) return
+    simAccum += dt
+    let steps = 0
+    let ringHit = null
+    while (simAccum >= DT && steps < 4) {
+      const res = stepSim(sim, combinedInput(), DT)
+      if (res.collectedRing) ringHit = res.collectedRing
+      if (res.allRingsCleared && !allRingsBanner) {
+        allRingsBanner = true
+        emitStars(5, 'EditCraft 3D Course Clear')
+        showToast('🏆 All rings cleared! +5 ⭐', 3200)
+      }
+      simAccum -= DT
+      steps++
+    }
+    if (ringHit) {
+      craftAudio.play('ring')
+      state.stats.ringsCollected = (state.stats.ringsCollected || 0) + 1
+      persist()
+      emitStars(2, 'EditCraft 3D')
+      showToast(`✨ Ring ${sim.ringsCollected}/${sim.rings.length}! +2 ⭐`, 1600)
+    }
+    world?.syncSim(sim, ringHit)
+    hudSpeed = Math.round(Math.abs(sim.speed) * 3.2)
+    hudAlt = Math.max(0, Math.round(sim.y))
+    hudRings = sim.ringsCollected
+    hudTotalRings = sim.rings.length
+  }
+
+  // ==========================================================================
+  // Stamp Building to Island Town
+  // ==========================================================================
+  function stampBuildingToTown() {
+    if (blocks.length === 0) {
+      showToast('Build something first to stamp onto your Island!')
+      return
+    }
+    const idx = state.townBuildings.length
+    // Place buildings neatly in a scenic ring around the town plaza
+    const angle = (idx * 1.15) + 0.5
+    const radius = 24 + (idx % 3) * 8
+    const bx = Math.round(Math.cos(angle) * radius)
+    const bz = Math.round(Math.sin(angle) * radius)
+    const stamped = {
+      id: `town-${Date.now().toString(36)}`,
+      name: buildName || 'Town Building',
+      x: bx,
+      z: bz,
+      rotY: -angle + Math.PI * 0.5,
+      blocks: blocks.map((b) => ({ ...b })),
+    }
+    state.townBuildings = [...state.townBuildings.slice(-11), stamped]
+    persist()
+    world?.setTownBuildings(state.townBuildings)
+    craftAudio.play('stamp')
+    emitStars(2, 'EditCraft Town Stamp')
+    showToast(`🏗️ Stamped "${stamped.name}" to your Land Island!`)
+  }
+
+  // ==========================================================================
+  // AI Builder Modal (DeepSeek backend -> seamless Smart Builder fallback)
+  // ==========================================================================
+  let showAiModal = false
+  let aiPrompt = ''
+  let aiRealmHint = 'auto'
+  let aiMode = 'replace' // 'replace' | 'edit'
+  let aiLoading = false
+  let aiStatusMsg = ''
+
+  function openAiModal() {
+    showAiModal = true
+    aiStatusMsg = ''
+    craftAudio.play('button')
+  }
+
+  function pickQuickPrompt(item) {
+    aiPrompt = item.prompt
+    aiRealmHint = item.realm
+    aiMode = 'replace'
+    craftAudio.play('button')
+  }
+
+  async function runAiBuild() {
+    const clean = aiPrompt.trim()
+    if (!clean) {
+      aiStatusMsg = 'Type what you want to build — or tap a quick idea!'
+      return
+    }
+    aiLoading = true
+    aiStatusMsg = 'Asking AI Builder to craft 3D blocks…'
+    try {
+      const apiRes = await requestAiCraft({
+        prompt: clean,
+        realm: aiRealmHint,
+        mode: aiMode,
+        existingBlocks: blocks,
+        displayName: state.settings.author,
+      })
+
+      let result
+      if (apiRes.ok && apiRes.available && apiRes.craft) {
+        result = apiRes.craft
+        aiBadgeText = '✨ DeepSeek AI'
+      } else {
+        result = generateLocalCraft(clean, aiRealmHint, blocks, aiMode)
+        aiBadgeText = '⚡ Smart Builder'
+      }
+
+      pushUndoSnapshot()
+      blocks = normalizeBlocks(result.blocks)
+      buildName = result.name || clean.slice(0, 24)
+      activeRealm = result.realm || suggestRealm(blocks)
+      state.stats.buildsCreated = (state.stats.buildsCreated || 0) + 1
+      persist()
+
+      showAiModal = false
+      if (mode !== 'build') {
+        enterBuildMode()
+      }
+      world?.setBlocks(blocks, { animateDrop: true })
+      craftAudio.play('ai')
+      showToast(`${aiBadgeText}: ${result.summary}`, 3000)
+    } finally {
+      aiLoading = false
+    }
+  }
+
+  // ==========================================================================
+  // World & Presets Drawer (Featured, My Builds, Online World, Share Codes)
+  // ==========================================================================
+  let showWorldDrawer = false
+  let drawerTab = 'featured' // 'featured' | 'mine' | 'online'
+  let onlineBuilds = []
+  let onlineLoading = false
+  let onlineOffline = false
+  let shareCodeInput = ''
+  let copiedShareCode = ''
+  let publishBusy = false
+
+  function openWorldDrawer(tab = 'featured') {
+    showWorldDrawer = true
+    drawerTab = tab
+    craftAudio.play('button')
+    if (tab === 'online') loadOnlineFeed()
+  }
+
+  async function loadOnlineFeed() {
+    onlineLoading = true
+    onlineOffline = false
+    const res = await fetchCraftWorldFeed({ limit: 24, displayName: state.settings.author })
+    onlineLoading = false
+    if (res.ok) {
+      onlineBuilds = res.builds
+    } else {
+      onlineOffline = true
+    }
+  }
+
+  function loadBlueprint(bp, autoPlay = false) {
+    if (!bp || !Array.isArray(bp.blocks) || bp.blocks.length === 0) return
+    pushUndoSnapshot()
+    blocks = normalizeBlocks(bp.blocks)
+    buildName = bp.name || 'Loaded Craft'
+    activeRealm = bp.realm || suggestRealm(blocks)
+    aiBadgeText = ''
+    showWorldDrawer = false
+    syncBlocksToWorld(!autoPlay)
+    if (autoPlay) {
+      enterPlayRealm(activeRealm)
+    } else {
+      if (mode !== 'build') enterBuildMode()
+      world?.setBlocks(blocks, { animateDrop: true })
+      craftAudio.play('place')
+      showToast(`Loaded "${buildName}"!`)
+    }
+  }
+
+  function saveToMyBuilds() {
+    if (blocks.length === 0) {
+      showToast('Place some blocks first!')
+      return
+    }
+    const entry = {
+      id: `my-${Date.now().toString(36)}`,
+      name: buildName.trim() || 'My Craft',
+      realm: suggestRealm(blocks),
+      author: state.settings.author || 'Builder',
+      blocks: blocks.map((b) => ({ ...b })),
+      createdAt: Date.now(),
+    }
+    state.savedBuilds = [entry, ...state.savedBuilds.filter((x) => x.name !== entry.name)].slice(0, 24)
+    persist()
+    craftAudio.play('stamp')
+    showToast(`💾 Saved "${entry.name}" to My Builds!`)
+  }
+
+  function deleteMyBuild(id) {
+    state.savedBuilds = state.savedBuilds.filter((b) => b.id !== id)
+    persist()
+    craftAudio.play('break')
+  }
+
+  async function publishCurrentOnline() {
+    if (blocks.length === 0) {
+      showToast('Build something first!')
+      return
+    }
+    publishBusy = true
+    saveToMyBuilds()
+    const res = await publishCraftBuild({
+      build: { name: buildName, realm: suggestRealm(blocks), blocks },
+      author: state.settings.author,
+    })
+    publishBusy = false
+    if (res.ok) {
+      craftAudio.play('ai')
+      showToast('🌍 Published to EditCraft Online World!')
+      if (drawerTab === 'online') loadOnlineFeed()
+    } else {
+      showToast('Saved locally! (Online World is currently offline)')
+    }
+  }
+
+  async function toggleLikeOnline(item) {
+    const wasLiked = item.likedByMe
+    item.likedByMe = !wasLiked
+    item.likes = Math.max(0, (item.likes || 0) + (wasLiked ? -1 : 1))
+    onlineBuilds = onlineBuilds
+    craftAudio.play('button')
+    if (wasLiked) {
+      await unlikeCraftBuild(item.onlineId, state.settings.author)
+    } else {
+      await likeCraftBuild(item.onlineId, state.settings.author)
+    }
+  }
+
+  async function deleteOnlineItem(item) {
+    const res = await deleteCraftBuild(item.onlineId, state.settings.author)
+    if (res.ok) {
+      onlineBuilds = onlineBuilds.filter((x) => x.onlineId !== item.onlineId)
+      showToast('Deleted from Online World')
+    }
+  }
+
+  async function copyShareCode() {
+    if (blocks.length === 0) {
+      showToast('Place some blocks first!')
+      return
+    }
+    const code = encodeShareCode({
+      name: buildName,
+      realm: suggestRealm(blocks),
+      author: state.settings.author,
+      blocks,
+    })
+    copiedShareCode = code
+    try {
+      await navigator.clipboard?.writeText(code)
+      showToast('📋 Copied EDITCRAFT1 share code!')
+    } catch {
+      showToast('Share code ready below — copy it!')
+    }
+    craftAudio.play('button')
+  }
+
+  function importShareCode() {
+    const res = decodeShareCode(shareCodeInput)
+    if (!res.ok) {
+      showToast(res.error || 'Invalid share code')
+      return
+    }
+    shareCodeInput = ''
+    loadBlueprint(res.build, false)
+  }
+
+  // ==========================================================================
+  // Keyboard Shortcuts (Build Hotbar + Play Driving/Flying)
+  // ==========================================================================
+  function isTypingInField(e) {
+    const tag = e.target?.tagName?.toLowerCase()
+    return tag === 'input' || tag === 'textarea' || tag === 'select'
+  }
+
+  function onKeyDown(e) {
+    if (isTypingInField(e)) return
+    const k = e.key.toLowerCase()
+
+    if (mode === 'build') {
+      if ((e.metaKey || e.ctrlKey) && k === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) redo()
+        else undo()
+        return
+      }
+      if (k === 'r') {
+        e.preventDefault()
+        rotatePlacementOrCraft()
+        return
+      }
+      if (k === 'm') {
+        e.preventDefault()
+        mirrorCraft()
+        return
+      }
+      const match = HOTBAR_ITEMS.find((item) => item.key.toLowerCase() === k)
+      if (match) {
+        e.preventDefault()
+        selectShape(match.id)
+      }
+      return
+    }
+
+    // Play Mode Controls
+    if (k === 'w' || e.key === 'ArrowUp') { keys.forward = true; e.preventDefault() }
+    if (k === 's' || e.key === 'ArrowDown') { keys.backward = true; e.preventDefault() }
+    if (k === 'a' || e.key === 'ArrowLeft') { keys.left = true; e.preventDefault() }
+    if (k === 'd' || e.key === 'ArrowRight') { keys.right = true; e.preventDefault() }
+    if (k === 'q') { keys.up = true; e.preventDefault() }
+    if (k === 'e') { keys.down = true; e.preventDefault() }
+    if (e.code === 'Space') {
+      keys.boost = true
+      if (activeRealm === 'land' || activeRealm === 'building') {
+        keys.up = true
+        craftAudio.play('jump')
+      }
+      e.preventDefault()
+    }
+  }
+
+  function onKeyUp(e) {
+    const k = e.key.toLowerCase()
+    if (k === 'w' || e.key === 'ArrowUp') keys.forward = false
+    if (k === 's' || e.key === 'ArrowDown') keys.backward = false
+    if (k === 'a' || e.key === 'ArrowLeft') keys.left = false
+    if (k === 'd' || e.key === 'ArrowRight') keys.right = false
+    if (k === 'q') keys.up = false
+    if (k === 'e') keys.down = false
+    if (e.code === 'Space') {
+      keys.boost = false
+      if (activeRealm === 'land' || activeRealm === 'building') keys.up = false
+    }
+  }
+
+  function setTouch(field, val, e) {
+    e?.preventDefault?.()
+    touchInput[field] = val
+    if (val && field === 'up' && (activeRealm === 'land' || activeRealm === 'building')) {
+      craftAudio.play('jump')
+    }
+  }
+
+  onMount(async () => {
+    await tick()
+    if (canvasEl) {
+      const { EditCraftWorld3D } = await import('./editcraft/world3d.js')
+      if (!canvasEl) return
+      world = new EditCraftWorld3D(canvasEl, {
+        onPlaceBlock: handlePlaceBlock,
+        onRemoveBlock: handleRemoveBlock,
+        onFrame: handleWorldFrame,
+      })
+      world.setTownBuildings(state.townBuildings)
+      world.setBlocks(blocks, { animateDrop: true })
+      world.setTool(selectedShape, selectedColor, selectedRot)
+      world.setMode('build', activeRealm, null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+  })
+
+  onDestroy(() => {
+    window.removeEventListener('keydown', onKeyDown)
+    window.removeEventListener('keyup', onKeyUp)
+    if (toastTimer) clearTimeout(toastTimer)
+    world?.dispose()
+    world = null
+  })
+</script>
+
+<section class="craft-shell" aria-label="EditCraft 3D Studio">
+  <!-- TOP STUDIO / REALM BAR -->
+  <header class="top-bar">
+    <div class="realm-tabs" role="tablist" aria-label="Realms">
+      <button
+        class="realm-tab"
+        class:active={mode === 'build'}
+        on:click={enterBuildMode}
+      >
+        <span>🔨</span> Build
+      </button>
+      <button
+        class="realm-tab land"
+        class:active={mode === 'play' && activeRealm === 'land'}
+        on:click={() => enterPlayRealm('land')}
+      >
+        <span>🚗</span> Land
+      </button>
+      <button
+        class="realm-tab sea"
+        class:active={mode === 'play' && activeRealm === 'sea'}
+        on:click={() => enterPlayRealm('sea')}
+      >
+        <span>⛵</span> Sea
+      </button>
+      <button
+        class="realm-tab air"
+        class:active={mode === 'play' && activeRealm === 'air'}
+        on:click={() => enterPlayRealm('air')}
+      >
+        <span>✈️</span> Air
+      </button>
+      <button
+        class="realm-tab space"
+        class:active={mode === 'play' && activeRealm === 'space'}
+        on:click={() => enterPlayRealm('space')}
+      >
+        <span>🚀</span> Space
+      </button>
+    </div>
+
+    <div class="top-actions">
+      <button class="action-btn ai-btn" on:click={openAiModal}>
+        ✨ AI Build
+      </button>
+      <button class="action-btn world-btn" on:click={() => openWorldDrawer('featured')}>
+        📦 World &amp; Presets
+      </button>
+
+      {#if mode === 'build'}
+        <div class="mini-tools">
+          <button class="icon-btn" on:click={undo} disabled={undoStack.length === 0} title="Undo (Ctrl+Z)" aria-label="Undo">↩️</button>
+          <button class="icon-btn" on:click={redo} disabled={redoStack.length === 0} title="Redo" aria-label="Redo">↪️</button>
+          <button class="icon-btn" on:click={rotatePlacementOrCraft} title="Rotate Block (R)" aria-label="Rotate Block">🔄</button>
+          <button class="icon-btn" on:click={rotateWholeCraft} title="Turn Whole Creation 90°" aria-label="Turn Creation">🧭</button>
+          <button class="icon-btn" on:click={mirrorCraft} title="Mirror Creation (M)" aria-label="Mirror">🪞</button>
+          <button class="icon-btn danger" on:click={clearBuild} title="Clear Pad" aria-label="Clear Pad">🗑️</button>
+        </div>
+      {/if}
+
+      <button class="icon-btn sound-btn" on:click={toggleSound} title="Toggle Sound" aria-label="Toggle Sound">
+        {state.settings.sound ? '🔊' : '🔇'}
+      </button>
+    </div>
+  </header>
+
+  <!-- 3D CANVAS STAGE -->
+  <div class="stage-wrap">
+    <canvas bind:this={canvasEl} class="stage-canvas"></canvas>
+
+    <!-- BUILD MODE OVERLAY HUD -->
+    {#if mode === 'build'}
+      <div class="build-info-bar">
+        <input
+          class="craft-name-input"
+          bind:value={buildName}
+          maxlength="26"
+          aria-label="Creation name"
+          on:change={() => syncBlocksToWorld(false)}
+        />
+        <span class="pill-chip">{blocks.length} blocks</span>
+        {#if aiBadgeText}
+          <span class="pill-chip ai-chip">{aiBadgeText}</span>
+        {/if}
+        <button class="pill-cta launch-cta" on:click={() => enterPlayRealm(suggestedRealm)}>
+          ▶ {suggestedInfo.playLabel} ({suggestedInfo.emoji})
+        </button>
+        <button class="pill-cta town-cta" on:click={stampBuildingToTown} title="Place this building on your Land Island!">
+          🏗️ Stamp to Town ({state.townBuildings.length})
+        </button>
+      </div>
+
+      <div class="build-hint-pill">
+        Tap to Place · Drag to Orbit · Scroll/Pinch to Zoom · Right-Click to Break
+      </div>
+
+      <!-- MINECRAFT-STYLE BOTTOM BLOCK HOTBAR + COLOR STRIP -->
+      <div class="bottom-dock">
+        <div class="color-strip" role="group" aria-label="Block colors">
+          {#each PALETTE_SWATCHES as colorIdx}
+            <button
+              class="swatch"
+              class:active={selectedColor === colorIdx && selectedShape !== 'erase'}
+              style="background: {COLORS[colorIdx]}"
+              title={COLOR_NAMES[colorIdx]}
+              aria-label={COLOR_NAMES[colorIdx]}
+              on:click={() => selectColor(colorIdx)}
+            ></button>
+          {/each}
+        </div>
+
+        <div class="mc-hotbar" role="toolbar" aria-label="3D Shape Hotbar">
+          {#each HOTBAR_ITEMS as item}
+            <button
+              class="mc-slot"
+              class:active={selectedShape === item.id}
+              class:erase-slot={item.id === 'erase'}
+              title={`${item.label} (${item.key})`}
+              on:click={() => selectShape(item.id)}
+            >
+              <span class="slot-key">{item.key}</span>
+              <span class="slot-icon" aria-hidden="true">{@html hotbarIcons[item.id]}</span>
+              <span class="slot-label">{item.short}</span>
+            </button>
+          {/each}
+        </div>
+      </div>
+    {:else}
+      <!-- PLAY MODE HUD -->
+      <div class="play-hud-top">
+        <div class="hud-stats">
+          <span class="hud-pill realm-badge">{activeRealmInfo.emoji} {activeRealmInfo.label}</span>
+          <span class="hud-pill">⚡ {hudSpeed} km/h</span>
+          {#if activeRealm === 'air' || activeRealm === 'space'}
+            <span class="hud-pill">☁️ Alt {hudAlt}m</span>
+          {/if}
+          <span class="hud-pill ring-pill">⭕ {hudRings} / {hudTotalRings}</span>
+        </div>
+
+        <div class="hud-actions">
+          <button class="hud-btn" on:click={resetPlayPosition}>↺ Reset</button>
+          <button class="hud-btn back-build" on:click={enterBuildMode}>🔁 Back to Build</button>
+        </div>
+      </div>
+
+      {#if allRingsBanner}
+        <div class="clear-banner">🏆 Course Complete! You flew through every ring!</div>
+      {/if}
+
+      <!-- ERGONOMIC TRANSLUCENT IPAD / TOUCH CONTROLS -->
+      <div class="touch-controls">
+        <div class="touch-pad-left">
+          <button
+            class="touch-btn"
+            on:pointerdown={(e) => setTouch('left', true, e)}
+            on:pointerup={(e) => setTouch('left', false, e)}
+            on:pointerleave={(e) => setTouch('left', false, e)}
+            on:pointercancel={(e) => setTouch('left', false, e)}
+            aria-label="Turn Left"
+          >⬅️</button>
+          <button
+            class="touch-btn"
+            on:pointerdown={(e) => setTouch('right', true, e)}
+            on:pointerup={(e) => setTouch('right', false, e)}
+            on:pointerleave={(e) => setTouch('right', false, e)}
+            on:pointercancel={(e) => setTouch('right', false, e)}
+            aria-label="Turn Right"
+          >➡️</button>
+        </div>
+
+        <div class="play-keys-hint">
+          {#if activeRealm === 'air' || activeRealm === 'space'}
+            WASD / Arrows · Q/E Climb/Dive · Space Boost
+          {:else}
+            WASD / Arrows to Drive · Space Jump/Boost
+          {/if}
+        </div>
+
+        <div class="touch-pad-right">
+          <button
+            class="touch-btn brake-btn"
+            on:pointerdown={(e) => setTouch(activeRealm === 'air' || activeRealm === 'space' ? 'down' : 'backward', true, e)}
+            on:pointerup={(e) => setTouch(activeRealm === 'air' || activeRealm === 'space' ? 'down' : 'backward', false, e)}
+            on:pointerleave={(e) => setTouch(activeRealm === 'air' || activeRealm === 'space' ? 'down' : 'backward', false, e)}
+            on:pointercancel={(e) => setTouch(activeRealm === 'air' || activeRealm === 'space' ? 'down' : 'backward', false, e)}
+          >
+            {activeRealm === 'air' || activeRealm === 'space' ? '⬇️ Dive' : '⬇️ Brake'}
+          </button>
+          <button
+            class="touch-btn jump-btn"
+            on:pointerdown={(e) => { setTouch('up', true, e); setTouch('boost', true, e) }}
+            on:pointerup={(e) => { setTouch('up', false, e); setTouch('boost', false, e) }}
+            on:pointerleave={(e) => { setTouch('up', false, e); setTouch('boost', false, e) }}
+            on:pointercancel={(e) => { setTouch('up', false, e); setTouch('boost', false, e) }}
+          >
+            {activeRealm === 'air' || activeRealm === 'space' ? '⬆️ Climb' : '🚀 Jump'}
+          </button>
+          <button
+            class="touch-btn gas-btn"
+            on:pointerdown={(e) => setTouch('forward', true, e)}
+            on:pointerup={(e) => setTouch('forward', false, e)}
+            on:pointerleave={(e) => setTouch('forward', false, e)}
+            on:pointercancel={(e) => setTouch('forward', false, e)}
+          >
+            🔥 Gas
+          </button>
+        </div>
+      </div>
+    {/if}
+
+    {#if toastMsg}
+      <div class="toast-pill" role="status" aria-live="polite">{toastMsg}</div>
+    {/if}
+  </div>
+
+  <!-- AI BUILDER MODAL -->
+  {#if showAiModal}
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="AI 3D Builder">
+      <div class="modal-card ai-modal">
+        <div class="modal-head">
+          <h2>✨ AI 3D Builder</h2>
+          <button class="close-x" on:click={() => (showAiModal = false)} aria-label="Close">✕</button>
+        </div>
+
+        <p class="modal-sub">
+          Describe anything to build in 3D — or ask to upgrade your current creation!
+        </p>
+
+        <div class="ai-mode-row">
+          <button
+            class="seg-btn"
+            class:active={aiMode === 'replace'}
+            on:click={() => (aiMode = 'replace')}
+          >
+            🆕 Replace Build
+          </button>
+          <button
+            class="seg-btn"
+            class:active={aiMode === 'edit'}
+            on:click={() => (aiMode = 'edit')}
+          >
+            🛠️ Edit / Add to Current
+          </button>
+        </div>
+
+        <form class="ai-form" on:submit|preventDefault={runAiBuild}>
+          <input
+            class="ai-input"
+            type="text"
+            placeholder={aiMode === 'edit' ? 'e.g. add wings and orange thrusters...' : 'e.g. red race car, pirate ship, treehouse...'}
+            bind:value={aiPrompt}
+            maxlength="140"
+          />
+          <button class="ai-go-btn" type="submit" disabled={aiLoading}>
+            {aiLoading ? '⏳ Building…' : '✨ Build 3D!'}
+          </button>
+        </form>
+
+        <div class="realm-hint-row">
+          <span class="hint-label">Realm:</span>
+          {#each ['auto', 'building', 'land', 'sea', 'air', 'space'] as r}
+            <button
+              class="hint-pill"
+              class:active={aiRealmHint === r}
+              on:click={() => (aiRealmHint = r)}
+            >
+              {r === 'auto' ? '✨ Auto' : `${REALM_INFO[r].emoji} ${REALM_INFO[r].label}`}
+            </button>
+          {/each}
+        </div>
+
+        <div class="quick-chips">
+          {#each QUICK_AI_PROMPTS as chip}
+            <button class="quick-chip" on:click={() => pickQuickPrompt(chip)}>
+              {chip.label}
+            </button>
+          {/each}
+        </div>
+
+        {#if aiStatusMsg}
+          <div class="ai-status">{aiStatusMsg}</div>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  <!-- WORLD & PRESETS DRAWER -->
+  {#if showWorldDrawer}
+    <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="World and Presets">
+      <div class="modal-card world-modal">
+        <div class="modal-head">
+          <h2>📦 World &amp; Blueprints</h2>
+          <button class="close-x" on:click={() => (showWorldDrawer = false)} aria-label="Close">✕</button>
+        </div>
+
+        <div class="drawer-tabs">
+          <button class="dtab" class:active={drawerTab === 'featured'} on:click={() => (drawerTab = 'featured')}>
+            ⭐ Featured ({PRESET_BLUEPRINTS.length})
+          </button>
+          <button class="dtab" class:active={drawerTab === 'mine'} on:click={() => (drawerTab = 'mine')}>
+            💾 My Builds ({state.savedBuilds.length})
+          </button>
+          <button class="dtab" class:active={drawerTab === 'online'} on:click={() => { drawerTab = 'online'; loadOnlineFeed() }}>
+            🌍 Online World
+          </button>
+        </div>
+
+        <div class="share-toolbar">
+          <button class="small-btn primary" on:click={saveToMyBuilds}>💾 Save Current</button>
+          <button class="small-btn accent" on:click={publishCurrentOnline} disabled={publishBusy}>
+            {publishBusy ? '⏳ Publishing…' : '🌍 Publish Online'}
+          </button>
+          <button class="small-btn" on:click={copyShareCode}>📋 Copy Share Code</button>
+        </div>
+
+        {#if copiedShareCode}
+          <div class="share-code-box">
+            <input readonly value={copiedShareCode} on:focus={(e) => e.target.select()} aria-label="Generated share code" />
+          </div>
+        {/if}
+
+        <div class="import-row">
+          <input
+            class="import-input"
+            bind:value={shareCodeInput}
+            placeholder="Paste EDITCRAFT1:... share code"
+            aria-label="Import share code"
+          />
+          <button class="small-btn" on:click={importShareCode}>📥 Import</button>
+        </div>
+
+        <div class="blueprint-grid">
+          {#if drawerTab === 'featured'}
+            {#each PRESET_BLUEPRINTS as bp}
+              <div class="bp-card">
+                <div class="bp-top">
+                  <span class="bp-emoji">{bp.emoji}</span>
+                  <div class="bp-meta">
+                    <div class="bp-name">{bp.name}</div>
+                    <div class="bp-sub">{REALM_INFO[bp.realm]?.emoji} {REALM_INFO[bp.realm]?.label} · {bp.blocks.length} blocks</div>
+                  </div>
+                </div>
+                <p class="bp-desc">{bp.description}</p>
+                <div class="bp-actions">
+                  <button class="bp-btn edit" on:click={() => loadBlueprint(bp, false)}>✏️ Edit</button>
+                  <button class="bp-btn play" on:click={() => loadBlueprint(bp, true)}>
+                    ▶ {REALM_INFO[bp.realm]?.playLabel || 'Play'}
+                  </button>
+                </div>
+              </div>
+            {/each}
+          {:else if drawerTab === 'mine'}
+            {#if state.savedBuilds.length === 0}
+              <div class="empty-note">No saved builds yet — tap "💾 Save Current" above to save your creation!</div>
+            {:else}
+              {#each state.savedBuilds as bp}
+                <div class="bp-card">
+                  <div class="bp-top">
+                    <span class="bp-emoji">{REALM_INFO[bp.realm]?.emoji || '🧱'}</span>
+                    <div class="bp-meta">
+                      <div class="bp-name">{bp.name}</div>
+                      <div class="bp-sub">{REALM_INFO[bp.realm]?.label || 'Build'} · {bp.blocks.length} blocks</div>
+                    </div>
+                  </div>
+                  <div class="bp-actions">
+                    <button class="bp-btn edit" on:click={() => loadBlueprint(bp, false)}>✏️ Edit</button>
+                    <button class="bp-btn play" on:click={() => loadBlueprint(bp, true)}>▶ Play</button>
+                    <button class="bp-btn del" on:click={() => deleteMyBuild(bp.id)} aria-label="Delete">🗑️</button>
+                  </div>
+                </div>
+              {/each}
+            {/if}
+          {:else}
+            {#if onlineLoading}
+              <div class="empty-note">🌍 Loading EditCraft Online World…</div>
+            {:else if onlineOffline}
+              <div class="empty-note">EditCraft Online World is offline right now — enjoy all 8 Featured blueprints, AI Smart Builder, and Share Codes!</div>
+            {:else if onlineBuilds.length === 0}
+              <div class="empty-note">No online builds yet — be the first to publish yours!</div>
+            {:else}
+              {#each onlineBuilds as bp}
+                <div class="bp-card">
+                  <div class="bp-top">
+                    <span class="bp-emoji">{REALM_INFO[bp.realm]?.emoji || '🧱'}</span>
+                    <div class="bp-meta">
+                      <div class="bp-name">{bp.name}</div>
+                      <div class="bp-sub">by {bp.author} · {bp.blocks.length} blocks</div>
+                    </div>
+                  </div>
+                  <div class="bp-actions">
+                    <button class="bp-btn edit" on:click={() => loadBlueprint(bp, false)}>✏️ Edit</button>
+                    <button class="bp-btn play" on:click={() => loadBlueprint(bp, true)}>▶ Play</button>
+                    <button class="bp-btn like" class:liked={bp.likedByMe} on:click={() => toggleLikeOnline(bp)}>
+                      {bp.likedByMe ? '❤️' : '🤍'} {bp.likes}
+                    </button>
+                    {#if bp.isMine}
+                      <button class="bp-btn del" on:click={() => deleteOnlineItem(bp)} aria-label="Delete">🗑️</button>
+                    {/if}
+                  </div>
+                </div>
+              {/each}
+            {/if}
+          {/if}
+        </div>
+      </div>
+    </div>
+  {/if}
+</section>
+
+<style>
+  @font-face {
+    font-family: 'Pixelify Sans';
+    src: url('../assets/fonts/PixelifySans-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  .craft-shell {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: min(82vh, 760px);
+    min-height: 540px;
+    border-radius: 1.4rem;
+    overflow: hidden;
+    background: #0f172a;
+    border: 4px solid #ffffff;
+    box-shadow: 0 18px 42px rgba(15, 23, 42, 0.22);
+    font-family: 'Pixelify Sans', system-ui, -apple-system, sans-serif;
+    user-select: none;
+    text-align: left;
+  }
+
+  /* ---------- Top Bar ---------- */
+  .top-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    padding: 0.5rem 0.65rem;
+    background: linear-gradient(90deg, #1e293b 0%, #0f172a 100%);
+    border-bottom: 3px solid #334155;
+    z-index: 10;
+  }
+
+  .realm-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+
+  .realm-tab {
+    border: 2px solid #475569;
+    background: #1e293b;
+    color: #e2e8f0;
+    border-radius: 0.7rem;
+    padding: 0.36rem 0.68rem;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.92rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    transition: transform 0.1s ease, background 0.15s ease;
+  }
+  .realm-tab:hover {
+    background: #334155;
+  }
+  .realm-tab.active {
+    background: #10b981;
+    border-color: #ecfdf5;
+    color: #ffffff;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.4);
+  }
+  .realm-tab.land.active { background: #f97316; }
+  .realm-tab.sea.active { background: #0284c7; }
+  .realm-tab.air.active { background: #38bdf8; color: #0f172a; }
+  .realm-tab.space.active { background: #6366f1; }
+
+  .top-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .action-btn {
+    border: 2px solid #ffffff;
+    border-radius: 0.75rem;
+    padding: 0.38rem 0.75rem;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.9rem;
+    color: #ffffff;
+    cursor: pointer;
+    box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35);
+    transition: transform 0.1s ease;
+  }
+  .action-btn:active { transform: translateY(2px); }
+  .ai-btn {
+    background: linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%);
+  }
+  .world-btn {
+    background: linear-gradient(135deg, #0284c7 0%, #06b6d4 100%);
+  }
+
+  .mini-tools {
+    display: inline-flex;
+    gap: 0.24rem;
+  }
+
+  .icon-btn {
+    width: 2.05rem;
+    height: 2.05rem;
+    border-radius: 0.55rem;
+    border: 2px solid #475569;
+    background: #334155;
+    color: #ffffff;
+    font-size: 0.95rem;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+  }
+  .icon-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+  .icon-btn.danger:hover {
+    background: #dc2626;
+    border-color: #fca5a5;
+  }
+
+  /* ---------- 3D Stage ---------- */
+  .stage-wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    background: #7dd3fc;
+  }
+
+  .stage-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: crosshair;
+  }
+
+  /* ---------- Build HUD ---------- */
+  .build-info-bar {
+    position: absolute;
+    top: 0.6rem;
+    left: 0.65rem;
+    right: 0.65rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    pointer-events: none;
+  }
+  .build-info-bar > * {
+    pointer-events: auto;
+  }
+
+  .craft-name-input {
+    width: 10.5rem;
+    border: 2px solid #1e293b;
+    border-radius: 0.7rem;
+    padding: 0.32rem 0.6rem;
+    background: rgba(255, 255, 255, 0.92);
+    color: #0f172a;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.95rem;
+    box-shadow: 0 3px 8px rgba(15, 23, 42, 0.16);
+  }
+
+  .pill-chip {
+    background: rgba(15, 23, 42, 0.78);
+    color: #f8fafc;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    border-radius: 999px;
+    padding: 0.26rem 0.65rem;
+    font-size: 0.84rem;
+  }
+  .ai-chip {
+    background: linear-gradient(135deg, #7c3aed, #db2777);
+    border-color: #fde68a;
+  }
+
+  .pill-cta {
+    border: 2px solid #ffffff;
+    border-radius: 999px;
+    padding: 0.3rem 0.78rem;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.86rem;
+    color: #ffffff;
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(15, 23, 42, 0.25);
+  }
+  .launch-cta {
+    background: linear-gradient(135deg, #16a34a, #10b981);
+  }
+  .town-cta {
+    background: linear-gradient(135deg, #d97706, #f59e0b);
+  }
+
+  .build-hint-pill {
+    position: absolute;
+    top: 3.35rem;
+    left: 0.65rem;
+    background: rgba(15, 23, 42, 0.56);
+    color: #f1f5f9;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    pointer-events: none;
+  }
+
+  /* ---------- Minecraft Bottom Hotbar ---------- */
+  .bottom-dock {
+    position: absolute;
+    left: 0.5rem;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.38rem;
+    pointer-events: none;
+  }
+
+  .color-strip {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.3rem;
+    padding: 0.3rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.78);
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    backdrop-filter: blur(6px);
+    pointer-events: auto;
+  }
+
+  .swatch {
+    width: 1.55rem;
+    height: 1.55rem;
+    border-radius: 50%;
+    border: 2px solid rgba(15, 23, 42, 0.75);
+    cursor: pointer;
+    transition: transform 0.1s ease;
+    box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.22);
+  }
+  .swatch:hover { transform: scale(1.14); }
+  .swatch.active {
+    transform: scale(1.22);
+    border-color: #ffffff;
+    box-shadow: 0 0 0 2.5px #facc15;
+  }
+
+  .mc-hotbar {
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    max-width: 100%;
+    overflow-x: auto;
+    padding: 0.3rem 0.36rem;
+    border-radius: 0.85rem;
+    background: rgba(30, 41, 59, 0.92);
+    border: 3px solid #64748b;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.15);
+    pointer-events: auto;
+    scrollbar-width: thin;
+  }
+
+  .mc-slot {
+    position: relative;
+    flex: 0 0 auto;
+    width: 3.2rem;
+    height: 3.45rem;
+    border-radius: 0.48rem;
+    border: 2px solid #475569;
+    background: linear-gradient(180deg, #475569 0%, #334155 100%);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 0.15rem;
+    cursor: pointer;
+    color: #f8fafc;
+    font-family: 'Pixelify Sans', sans-serif;
+    transition: transform 0.08s ease;
+  }
+  .mc-slot:hover {
+    border-color: #cbd5e1;
+    transform: translateY(-2px);
+  }
+  .mc-slot.active {
+    border: 3px solid #facc15;
+    background: linear-gradient(180deg, #64748b 0%, #475569 100%);
+    box-shadow: 0 0 0 2px #ffffff, 0 0 14px rgba(250, 204, 21, 0.75);
+    transform: translateY(-3px);
+  }
+  .mc-slot.erase-slot {
+    background: linear-gradient(180deg, #7f1d1d 0%, #450a0a 100%);
+    border-color: #ef4444;
+  }
+  .slot-key {
+    position: absolute;
+    top: 2px;
+    left: 4px;
+    font-size: 0.62rem;
+    color: #cbd5e1;
+    line-height: 1;
+  }
+  .slot-icon {
+    width: 2.05rem;
+    height: 2.05rem;
+    display: grid;
+    place-items: center;
+  }
+  .slot-icon :global(svg) {
+    width: 100%;
+    height: 100%;
+  }
+  .slot-label {
+    font-size: 0.66rem;
+    line-height: 1;
+    margin-top: 1px;
+    white-space: nowrap;
+  }
+
+  /* ---------- Play HUD ---------- */
+  .play-hud-top {
+    position: absolute;
+    top: 0.65rem;
+    left: 0.7rem;
+    right: 0.7rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    pointer-events: none;
+  }
+  .hud-stats, .hud-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    pointer-events: auto;
+  }
+
+  .hud-pill {
+    background: rgba(15, 23, 42, 0.78);
+    color: #ffffff;
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    border-radius: 999px;
+    padding: 0.32rem 0.75rem;
+    font-size: 0.92rem;
+    backdrop-filter: blur(4px);
+  }
+  .ring-pill {
+    border-color: #facc15;
+    color: #fef08a;
+  }
+  .hud-btn {
+    border: 2px solid #ffffff;
+    border-radius: 999px;
+    padding: 0.35rem 0.85rem;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.9rem;
+    color: #ffffff;
+    background: rgba(30, 41, 59, 0.88);
+    cursor: pointer;
+  }
+  .hud-btn.back-build {
+    background: linear-gradient(135deg, #10b981, #059669);
+  }
+
+  .clear-banner {
+    position: absolute;
+    top: 3.6rem;
+    left: 50%;
+    transform: translateX(-50%);
+    background: linear-gradient(135deg, #f59e0b, #eab308);
+    color: #1e293b;
+    border: 3px solid #ffffff;
+    border-radius: 999px;
+    padding: 0.45rem 1.2rem;
+    font-size: 1.02rem;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+  }
+
+  /* ---------- Play Touch Controls ---------- */
+  .touch-controls {
+    position: absolute;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.75rem;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.5rem;
+    pointer-events: none;
+  }
+
+  .touch-pad-left, .touch-pad-right {
+    display: flex;
+    gap: 0.45rem;
+    pointer-events: auto;
+  }
+
+  .touch-btn {
+    min-width: 3.8rem;
+    height: 3.6rem;
+    padding: 0 0.8rem;
+    border-radius: 1rem;
+    border: 2.5px solid rgba(255, 255, 255, 0.7);
+    background: rgba(15, 23, 42, 0.55);
+    color: #ffffff;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 1rem;
+    backdrop-filter: blur(5px);
+    cursor: pointer;
+    touch-action: none;
+  }
+  .touch-btn:active {
+    transform: scale(0.94);
+    background: rgba(15, 23, 42, 0.82);
+  }
+  .gas-btn {
+    background: rgba(234, 88, 12, 0.78);
+  }
+  .jump-btn {
+    background: rgba(14, 165, 233, 0.78);
+  }
+
+  .play-keys-hint {
+    background: rgba(15, 23, 42, 0.62);
+    color: #e2e8f0;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 0.28rem 0.75rem;
+    border-radius: 999px;
+  }
+
+  /* ---------- Toast ---------- */
+  .toast-pill {
+    position: absolute;
+    bottom: 8.65rem;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #0f172a;
+    color: #fef08a;
+    border: 2.5px solid #facc15;
+    border-radius: 999px;
+    padding: 0.4rem 1.05rem;
+    font-size: 0.92rem;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+    z-index: 25;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+
+  /* ---------- Modals ---------- */
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    background: rgba(15, 23, 42, 0.64);
+    backdrop-filter: blur(4px);
+    display: grid;
+    place-items: center;
+    padding: 0.85rem;
+  }
+
+  .modal-card {
+    width: min(620px, 100%);
+    max-height: 92%;
+    overflow-y: auto;
+    background: #ffffff;
+    color: #1e293b;
+    border-radius: 1.35rem;
+    border: 4px solid #38bdf8;
+    padding: 1rem 1.15rem 1.15rem;
+    box-shadow: 0 20px 50px rgba(15, 23, 42, 0.45);
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .ai-modal {
+    border-color: #a855f7;
+  }
+  .world-modal {
+    width: min(760px, 100%);
+  }
+
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .modal-head h2 {
+    margin: 0;
+    font-size: 1.35rem;
+    color: #1e1b4b;
+  }
+  .close-x {
+    width: 2.1rem;
+    height: 2.1rem;
+    border-radius: 50%;
+    border: none;
+    background: #e2e8f0;
+    color: #0f172a;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  .modal-sub {
+    margin: 0;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 0.9rem;
+    color: #475569;
+  }
+
+  .ai-mode-row {
+    display: flex;
+    gap: 0.4rem;
+  }
+  .seg-btn {
+    flex: 1;
+    border: 2px solid #cbd5e1;
+    border-radius: 0.75rem;
+    padding: 0.45rem 0.6rem;
+    background: #f8fafc;
+    color: #334155;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .seg-btn.active {
+    background: #7c3aed;
+    border-color: #6d28d9;
+    color: #ffffff;
+  }
+
+  .ai-form {
+    display: flex;
+    gap: 0.45rem;
+  }
+  .ai-input {
+    flex: 1;
+    border: 2.5px solid #cbd5e1;
+    border-radius: 0.85rem;
+    padding: 0.6rem 0.8rem;
+    background: #ffffff;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 0.98rem;
+    color: #0f172a;
+  }
+  .ai-input:focus {
+    outline: none;
+    border-color: #8b5cf6;
+  }
+  .ai-go-btn {
+    border: none;
+    border-radius: 0.85rem;
+    padding: 0.6rem 1.05rem;
+    background: linear-gradient(135deg, #8b5cf6, #ec4899);
+    color: #ffffff;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 1rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .ai-go-btn:disabled { opacity: 0.6; }
+
+  .realm-hint-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .hint-label {
+    font-size: 0.85rem;
+    color: #475569;
+  }
+  .hint-pill {
+    border: 2px solid #e2e8f0;
+    border-radius: 999px;
+    padding: 0.24rem 0.65rem;
+    background: #f8fafc;
+    color: #334155;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  .hint-pill.active {
+    background: #0ea5e9;
+    border-color: #0284c7;
+    color: #ffffff;
+  }
+
+  .quick-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .quick-chip {
+    border: 2px solid #e9d5ff;
+    border-radius: 0.75rem;
+    padding: 0.38rem 0.72rem;
+    background: #faf5ff;
+    color: #581c87;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.88rem;
+    cursor: pointer;
+  }
+  .quick-chip:hover {
+    background: #f3e8ff;
+    border-color: #a855f7;
+  }
+  .ai-status {
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 0.86rem;
+    font-weight: 600;
+    color: #7c3aed;
+  }
+
+  /* ---------- World Drawer ---------- */
+  .drawer-tabs {
+    display: flex;
+    gap: 0.35rem;
+  }
+  .dtab {
+    flex: 1;
+    border: 2px solid #cbd5e1;
+    border-radius: 0.75rem;
+    padding: 0.45rem;
+    background: #f1f5f9;
+    color: #334155;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .dtab.active {
+    background: #0284c7;
+    border-color: #0369a1;
+    color: #ffffff;
+  }
+
+  .share-toolbar, .import-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+  .small-btn {
+    border: 2px solid #cbd5e1;
+    border-radius: 0.7rem;
+    padding: 0.36rem 0.72rem;
+    background: #f8fafc;
+    color: #1e293b;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.84rem;
+    cursor: pointer;
+  }
+  .small-btn.primary {
+    background: #10b981;
+    border-color: #059669;
+    color: #ffffff;
+  }
+  .small-btn.accent {
+    background: #6366f1;
+    border-color: #4f46e5;
+    color: #ffffff;
+  }
+  .share-code-box input, .import-input {
+    flex: 1;
+    width: 100%;
+    border: 2px solid #cbd5e1;
+    border-radius: 0.65rem;
+    padding: 0.36rem 0.6rem;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: monospace;
+    font-size: 0.8rem;
+  }
+
+  .blueprint-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 0.65rem;
+  }
+
+  .bp-card {
+    border: 2px solid #e2e8f0;
+    border-radius: 1rem;
+    padding: 0.7rem;
+    background: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  .bp-top {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .bp-emoji {
+    font-size: 1.7rem;
+  }
+  .bp-name {
+    font-size: 1rem;
+    color: #0f172a;
+  }
+  .bp-sub {
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 0.76rem;
+    color: #64748b;
+  }
+  .bp-desc {
+    margin: 0;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 0.78rem;
+    color: #475569;
+    line-height: 1.3;
+  }
+  .bp-actions {
+    display: flex;
+    gap: 0.35rem;
+    margin-top: auto;
+  }
+  .bp-btn {
+    flex: 1;
+    border: none;
+    border-radius: 0.65rem;
+    padding: 0.4rem 0.5rem;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.84rem;
+    cursor: pointer;
+  }
+  .bp-btn.edit {
+    background: #e2e8f0;
+    color: #1e293b;
+  }
+  .bp-btn.play {
+    background: #10b981;
+    color: #ffffff;
+  }
+  .bp-btn.like {
+    flex: 0 0 auto;
+    background: #fee2e2;
+    color: #b91c1c;
+  }
+  .bp-btn.del {
+    flex: 0 0 auto;
+    background: #fee2e2;
+    color: #dc2626;
+  }
+
+  .empty-note {
+    grid-column: 1 / -1;
+    padding: 1.4rem;
+    text-align: center;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 0.92rem;
+    color: #64748b;
+    background: #f8fafc;
+    border-radius: 0.9rem;
+    border: 2px dashed #cbd5e1;
+  }
+
+  @media (max-width: 720px) {
+    .play-keys-hint, .build-hint-pill {
+      display: none;
+    }
+    .mc-slot {
+      width: 3rem;
+      height: 3.25rem;
+    }
+    .touch-btn {
+      min-width: 3.1rem;
+      height: 3.1rem;
+      font-size: 0.86rem;
+    }
+  }
+</style>

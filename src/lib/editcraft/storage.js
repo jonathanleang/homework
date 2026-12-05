@@ -1,0 +1,204 @@
+/**
+ * EditCraft 3D — Persistence, Island Town Stamps & Lossless EDITCRAFT1 Share Codes
+ * Works cleanly in both browser (localStorage) and pure Node verification scripts.
+ */
+import { normalizeBlocks, suggestRealm, SHAPE_LIST } from './shapes.js'
+import { PRESET_BLUEPRINTS } from './presets.js'
+
+export const STORAGE_KEY = 'editcraft_v1'
+export const SHARE_PREFIX = 'EDITCRAFT1:'
+
+const SHAPE_TO_CODE = Object.fromEntries(SHAPE_LIST.map((s, i) => [s.id, i]))
+const CODE_TO_SHAPE = SHAPE_LIST.map((s) => s.id)
+
+function toBase64Url(str) {
+  let b64
+  if (typeof Buffer !== 'undefined') {
+    b64 = Buffer.from(str, 'utf8').toString('base64')
+  } else {
+    const bytes = new TextEncoder().encode(str)
+    let bin = ''
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+    b64 = btoa(bin)
+  }
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function fromBase64Url(str) {
+  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4)
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(padded, 'base64').toString('utf8')
+  }
+  const bin = atob(padded)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return new TextDecoder().decode(bytes)
+}
+
+/**
+ * Lossless compact EDITCRAFT1 share-code encoder.
+ */
+export function encodeShareCode(build) {
+  const blocks = normalizeBlocks(build?.blocks || [])
+  const payload = {
+    v: 1,
+    n: String(build?.name || 'My Craft').slice(0, 28),
+    r: String(build?.realm || suggestRealm(blocks)),
+    a: String(build?.author || 'Builder').slice(0, 18),
+    b: blocks.map((blk) => [
+      blk.x,
+      blk.y,
+      blk.z,
+      SHAPE_TO_CODE[blk.shape] ?? 0,
+      blk.color,
+      blk.rot,
+    ]),
+  }
+  return SHARE_PREFIX + toBase64Url(JSON.stringify(payload))
+}
+
+/**
+ * Decodes an EDITCRAFT1:... share code into a normalized build object.
+ */
+export function decodeShareCode(code) {
+  try {
+    const raw = String(code || '').trim()
+    if (!raw.startsWith(SHARE_PREFIX)) {
+      return { ok: false, error: 'Share code must start with EDITCRAFT1:' }
+    }
+    const json = fromBase64Url(raw.slice(SHARE_PREFIX.length))
+    const parsed = JSON.parse(json)
+    if (!parsed || !Array.isArray(parsed.b)) {
+      return { ok: false, error: 'Invalid share code data' }
+    }
+    const blocks = normalizeBlocks(
+      parsed.b.map((t) => ({
+        x: t[0],
+        y: t[1],
+        z: t[2],
+        shape: CODE_TO_SHAPE[t[3]] || 'box',
+        color: t[4],
+        rot: t[5],
+      }))
+    )
+    if (blocks.length === 0) {
+      return { ok: false, error: 'Share code contains no blocks' }
+    }
+    return {
+      ok: true,
+      build: {
+        id: `import-${Date.now().toString(36)}`,
+        name: String(parsed.n || 'Imported Craft').slice(0, 28),
+        realm: parsed.r || suggestRealm(blocks),
+        author: String(parsed.a || 'Builder').slice(0, 18),
+        blocks,
+      },
+    }
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Could not decode share code' }
+  }
+}
+
+export function createDefaultState() {
+  const starter = PRESET_BLUEPRINTS.find((p) => p.id === 'preset-buggy') || PRESET_BLUEPRINTS[0]
+  const cottage = PRESET_BLUEPRINTS.find((p) => p.id === 'preset-cottage')
+  const castle = PRESET_BLUEPRINTS.find((p) => p.id === 'preset-castle')
+  return {
+    currentBuild: {
+      name: starter.name,
+      realm: starter.realm,
+      blocks: starter.blocks.map((b) => ({ ...b })),
+    },
+    savedBuilds: [],
+    townBuildings: [
+      cottage && {
+        id: 'town-starter-cottage',
+        name: cottage.name,
+        x: -24,
+        z: 14,
+        rotY: Math.PI * 0.25,
+        blocks: cottage.blocks.map((b) => ({ ...b })),
+      },
+      castle && {
+        id: 'town-starter-castle',
+        name: castle.name,
+        x: 26,
+        z: -16,
+        rotY: -Math.PI * 0.2,
+        blocks: castle.blocks.map((b) => ({ ...b })),
+      },
+    ].filter(Boolean),
+    settings: {
+      sound: true,
+      author: 'Builder',
+    },
+    stats: {
+      ringsCollected: 0,
+      buildsCreated: 0,
+    },
+  }
+}
+
+export function loadState() {
+  const fallback = createDefaultState()
+  if (typeof localStorage === 'undefined') return fallback
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return fallback
+    const curBlocks = normalizeBlocks(parsed.currentBuild?.blocks)
+    return {
+      currentBuild: curBlocks.length > 0
+        ? {
+            name: String(parsed.currentBuild?.name || 'My Craft').slice(0, 28),
+            realm: parsed.currentBuild?.realm || suggestRealm(curBlocks),
+            blocks: curBlocks,
+          }
+        : fallback.currentBuild,
+      savedBuilds: Array.isArray(parsed.savedBuilds)
+        ? parsed.savedBuilds
+            .map((sb) => ({
+              id: String(sb.id || `my-${Date.now()}`),
+              name: String(sb.name || 'My Craft').slice(0, 28),
+              realm: sb.realm || suggestRealm(sb.blocks),
+              author: String(sb.author || 'Builder').slice(0, 18),
+              blocks: normalizeBlocks(sb.blocks),
+              createdAt: Number(sb.createdAt) || Date.now(),
+            }))
+            .filter((sb) => sb.blocks.length > 0)
+        : [],
+      townBuildings: Array.isArray(parsed.townBuildings)
+        ? parsed.townBuildings
+            .map((tb) => ({
+              id: String(tb.id || `town-${Date.now()}`),
+              name: String(tb.name || 'Town Building').slice(0, 28),
+              x: Number(tb.x) || 0,
+              z: Number(tb.z) || 0,
+              rotY: Number(tb.rotY) || 0,
+              blocks: normalizeBlocks(tb.blocks),
+            }))
+            .filter((tb) => tb.blocks.length > 0)
+        : fallback.townBuildings,
+      settings: {
+        sound: parsed.settings?.sound !== false,
+        author: String(parsed.settings?.author || 'Builder').slice(0, 18),
+      },
+      stats: {
+        ringsCollected: Number(parsed.stats?.ringsCollected) || 0,
+        buildsCreated: Number(parsed.stats?.buildsCreated) || 0,
+      },
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function saveState(state) {
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+  } catch {
+    // Ignore quota errors
+  }
+}

@@ -1,663 +1,620 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
+  import {
+    LETTER_ART_URL,
+    burstConfetti,
+    isMuted,
+    loadJSON,
+    playChime,
+    randInt,
+    saveJSON,
+    setMuted,
+    shuffle,
+    speakText,
+    speechAvailable,
+  } from './letterHelpers.js'
 
-  const ANIMALS = [
-    'ant',
-    'bat',
-    'bear',
-    'bee',
-    'bird',
-    'camel',
-    'cat',
-    'cow',
-    'deer',
-    'dog',
-    'duck',
-    'fish',
-    'fox',
-    'frog',
-    'goat',
-    'horse',
-    'lion',
-    'panda',
-    'sheep',
-    'tiger',
+  const SAVE_KEY = 'wml2_save'
+  const DIGRAPHS = ['sh', 'ch', 'th', 'ai', 'ee', 'oo']
+
+  const PACKS = [
+    {
+      id: 'animals',
+      label: 'Animals',
+      icon: '🐾',
+      words: [
+        { w: 'dog', e: '🐶' }, { w: 'cat', e: '🐱' }, { w: 'rabbit', e: '🐰' }, { w: 'turtle', e: '🐢' },
+        { w: 'lion', e: '🦁' }, { w: 'frog', e: '🐸' }, { w: 'fish', e: '🐟' }, { w: 'bird', e: '🐦' },
+        { w: 'horse', e: '🐴' }, { w: 'pig', e: '🐷' }, { w: 'bear', e: '🐻' }, { w: 'duck', e: '🦆' },
+      ],
+    },
+    {
+      id: 'food',
+      label: 'Food',
+      icon: '🍎',
+      words: [
+        { w: 'apple', e: '🍎' }, { w: 'banana', e: '🍌' }, { w: 'grapes', e: '🍇' }, { w: 'pizza', e: '🍕' },
+        { w: 'carrot', e: '🥕' }, { w: 'cheese', e: '🧀' }, { w: 'bread', e: '🍞' }, { w: 'milk', e: '🥛' },
+        { w: 'berry', e: '🍓' }, { w: 'cookie', e: '🍪' }, { w: 'egg', e: '🥚' }, { w: 'cake', e: '🍰' },
+      ],
+    },
+    {
+      id: 'nature',
+      label: 'Nature',
+      icon: '🌈',
+      words: [
+        { w: 'tree', e: '🌳' }, { w: 'flower', e: '🌸' }, { w: 'star', e: '⭐' }, { w: 'moon', e: '🌙' },
+        { w: 'sun', e: '☀️' }, { w: 'rainbow', e: '🌈' }, { w: 'ocean', e: '🌊' }, { w: 'leaf', e: '🍂' },
+        { w: 'rain', e: '🌧️' }, { w: 'cloud', e: '☁️' }, { w: 'snow', e: '❄️' }, { w: 'rock', e: '🪨' },
+      ],
+    },
+    {
+      id: 'school',
+      label: 'School',
+      icon: '🎒',
+      words: [
+        { w: 'school', e: '🏫' }, { w: 'bus', e: '🚌' }, { w: 'book', e: '📖' }, { w: 'pencil', e: '✏️' },
+        { w: 'ruler', e: '📏' }, { w: 'bag', e: '🎒' }, { w: 'crayon', e: '🖍️' }, { w: 'scissors', e: '✂️' },
+        { w: 'bell', e: '🔔' }, { w: 'desk', e: '🪑' }, { w: 'clock', e: '🕐' }, { w: 'map', e: '🗺️' },
+      ],
+    },
+    {
+      id: 'digraph1',
+      label: 'sh · ch · th',
+      icon: '🗣️',
+      digraph: true,
+      words: [
+        { w: 'ship', e: '🚢' }, { w: 'shop', e: '🏪' }, { w: 'fish', e: '🐟' }, { w: 'shoe', e: '👟' },
+        { w: 'brush', e: '🪥' }, { w: 'chick', e: '🐤' }, { w: 'cheese', e: '🧀' }, { w: 'cherry', e: '🍒' },
+        { w: 'lunch', e: '🍱' }, { w: 'bath', e: '🛁' }, { w: 'teeth', e: '🦷' }, { w: 'three', e: '3️⃣' },
+        { w: 'thumb', e: '👍' }, { w: 'moth', e: '🦋' },
+      ],
+    },
+    {
+      id: 'digraph2',
+      label: 'ai · ee · oo',
+      icon: '🔤',
+      digraph: true,
+      words: [
+        { w: 'rain', e: '🌧️' }, { w: 'snail', e: '🐌' }, { w: 'tail', e: '🐾' }, { w: 'paint', e: '🎨' },
+        { w: 'bee', e: '🐝' }, { w: 'tree', e: '🌳' }, { w: 'feet', e: '🦶' }, { w: 'seed', e: '🌱' },
+        { w: 'moon', e: '🌙' }, { w: 'book', e: '📕' }, { w: 'zoo', e: '🦒' }, { w: 'pool', e: '🏊' },
+        { w: 'balloon', e: '🎈' },
+      ],
+    },
   ]
 
-  const OBJECTS = [
-    'bag',
-    'ball',
-    'bed',
-    'book',
-    'bowl',
-    'chair',
-    'clock',
-    'coat',
-    'cup',
-    'door',
-    'fork',
-    'lamp',
-    'pencil',
-    'phone',
-    'plate',
-    'ruler',
-    'shoe',
-    'spoon',
-    'table',
-    'window',
-  ]
-
-  const YEAR1_WORDS = [
-    'and',
-    'are',
-    'big',
-    'but',
-    'can',
-    'dad',
-    'day',
-    'did',
-    'eat',
-    'end',
-    'fan',
-    'for',
-    'fun',
-    'get',
-    'had',
-    'ham',
-    'has',
-    'hat',
-    'help',
-    'hen',
-    'her',
-    'him',
-    'his',
-    'hot',
-    'house',
-    'jam',
-    'jump',
-    'kid',
-    'like',
-    'lip',
-    'log',
-    'man',
-    'mat',
-    'milk',
-    'mom',
-    'not',
-    'one',
-    'pig',
-    'play',
-    'ran',
-    'red',
-    'run',
-    'sad',
-    'sat',
-    'see',
-    'she',
-    'shop',
-    'sit',
-    'sun',
-    'tap',
-    'ten',
-    'the',
-    'top',
-    'tree',
-    'wet',
-    'will',
-    'yes',
-    'you',
-    'blue',
-    'come',
-    'down',
-    'fast',
-    'find',
-    'from',
-    'good',
-    'have',
-    'here',
-    'home',
-    'into',
-    'jump',
-    'just',
-    'kind',
-    'look',
-    'love',
-    'make',
-    'many',
-    'more',
-    'name',
-    'need',
-    'open',
-    'over',
-    'park',
-    'pink',
-    'rain',
-    'ride',
-    'room',
-    'said',
-    'same',
-    'sing',
-    'slow',
-    'snow',
-    'stop',
-    'take',
-    'time',
-    'want',
-    'wash',
-    'went',
-    'what',
-    'when',
-    'with',
-    'your',
-  ]
-
-  const WORDS = Array.from(new Set([...YEAR1_WORDS, ...ANIMALS, ...OBJECTS])).filter(
-    (w) => typeof w === 'string' && w.length >= 3
-  )
-
-  const HISTORY_KEY = 'word_missing_history'
-  const HISTORY_VIS_KEY = 'word_missing_history_show'
-  const CUSTOM_WORDS_KEY = 'word_missing_custom_words'
-  const USE_CUSTOM_KEY = 'word_missing_use_custom'
-
-  let history = []
-  let showHistory = true
+  let packId = 'animals'
   let word = ''
+  let emoji = ''
   let missingIndex = 0
   let choices = []
-  let selected = ''
+  let lockedChoices = []
+  let revealed = false
+  let hintUsed = false
   let message = ''
-  let isCorrect = false
-  let score = 0
+  let messageKind = ''
+  let stars = 0
+  let streak = 0
+  let bestStreak = 0
   let sayWord = true
-  let speakTimer = null
-  let useCustomWords = false
-  let customWordsText = ''
-  let showCustom = false
+  let muted = false
+  let artError = false
+  let advanceTimer = null
 
-  $: total = history.length
-  $: correctCount = history.reduce((n, h) => n + (h.correct ? 1 : 0), 0)
-  $: wrongCount = total - correctCount
-  $: correctPct = total ? Math.round((correctCount / total) * 100) : 0
-  $: masked = word ? word.slice(0, missingIndex) + '_' + word.slice(missingIndex + 1) : ''
   $: correctLetter = word ? word[missingIndex] : ''
-  $: customWords = parseCustomWords(customWordsText)
-  $: activeWords = useCustomWords && customWords.length ? customWords : WORDS
-  $: wordSourceLabel = useCustomWords && customWords.length ? `Custom (${customWords.length})` : `Default (${WORDS.length})`
+  $: digraphSet = digraphIndices(word)
 
-  function randInt(min, max) {
-    return Math.floor(Math.random() * (max - min + 1)) + min
-  }
-
-  function shuffle(arr) {
-    for (let i = arr.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1))
-      const t = arr[i]
-      arr[i] = arr[j]
-      arr[j] = t
+  function digraphIndices(w) {
+    const set = new Set()
+    if (!w) return set
+    for (const d of DIGRAPHS) {
+      let i = w.indexOf(d)
+      while (i !== -1) {
+        set.add(i)
+        set.add(i + 1)
+        i = w.indexOf(d, i + 1)
+      }
     }
-    return arr
+    return set
   }
 
-  function normalizeWord(s) {
-    return String(s || '')
-      .toLowerCase()
-      .replace(/[^a-z]/g, '')
-  }
-
-  function parseCustomWords(text) {
-    const raw = String(text || '')
-      .split(/[\n,]+/g)
-      .map((w) => normalizeWord(w).trim())
-      .filter((w) => w.length >= 3)
-    return Array.from(new Set(raw))
-  }
-
-  function speak(text) {
-    if (!sayWord) return
-    if (!text) return
-    if (typeof window === 'undefined') return
-    if (!('speechSynthesis' in window)) return
-    if (speakTimer) {
-      clearTimeout(speakTimer)
-      speakTimer = null
-    }
-    window.speechSynthesis.cancel()
-    const toSay = ` ${String(text)}`
-    speakTimer = setTimeout(() => {
-      const u = new SpeechSynthesisUtterance(toSay)
-      u.rate = 0.9
-      u.lang = 'en-US'
-      window.speechSynthesis.speak(u)
-      speakTimer = null
-    }, 120)
-  }
-
-  function loadHistory() {
-    try {
-      const raw = localStorage.getItem(HISTORY_KEY)
-      if (raw) history = JSON.parse(raw) || []
-    } catch {}
-  }
-  function saveHistory() {
-    try {
-      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(-50)))
-    } catch {}
-  }
-  function loadHistoryVisibility() {
-    try {
-      const raw = localStorage.getItem(HISTORY_VIS_KEY)
-      if (raw != null) showHistory = !!JSON.parse(raw)
-    } catch {}
-  }
-  function saveHistoryVisibility() {
-    try {
-      localStorage.setItem(HISTORY_VIS_KEY, JSON.stringify(showHistory))
-    } catch {}
-  }
-
-  function clearHistory() {
-    history = []
-    saveHistory()
-  }
-
-  function loadCustomWords() {
-    try {
-      const raw = localStorage.getItem(CUSTOM_WORDS_KEY)
-      if (raw != null) customWordsText = String(JSON.parse(raw) || '')
-    } catch {}
-    try {
-      const raw = localStorage.getItem(USE_CUSTOM_KEY)
-      if (raw != null) useCustomWords = !!JSON.parse(raw)
-    } catch {}
-  }
-
-  function saveCustomWords() {
-    try {
-      localStorage.setItem(CUSTOM_WORDS_KEY, JSON.stringify(customWordsText))
-    } catch {}
-    try {
-      localStorage.setItem(USE_CUSTOM_KEY, JSON.stringify(useCustomWords))
-    } catch {}
-  }
-
-  function applyCustomWords() {
-    customWordsText = customWords.join('\n')
-    useCustomWords = customWords.length > 0
-    saveCustomWords()
-    newRound()
-  }
-
-  function clearCustomWords() {
-    customWordsText = ''
-    useCustomWords = false
-    saveCustomWords()
-    newRound()
-  }
-
-  function resetScore() {
-    score = 0
+  function saveState() {
+    saveJSON(SAVE_KEY, { stars, bestStreak, packId, sayWord })
   }
 
   function newRound() {
-    message = ''
-    isCorrect = false
-    selected = ''
-    word = activeWords[randInt(0, activeWords.length - 1)]
-    missingIndex = word.length === 1 ? 0 : randInt(0, word.length - 1)
-
-    const set = new Set([word[missingIndex]])
-    const alphabet = 'abcdefghijklmnopqrstuvwxyz'
-    while (set.size < 4) {
-      set.add(alphabet[randInt(0, alphabet.length - 1)])
+    if (advanceTimer) {
+      clearTimeout(advanceTimer)
+      advanceTimer = null
     }
-    choices = shuffle(Array.from(set))
-    speak(word)
+    message = ''
+    messageKind = ''
+    revealed = false
+    hintUsed = false
+    lockedChoices = []
+
+    const pk = PACKS.find((p) => p.id === packId) || PACKS[0]
+    const entry = pk.words[randInt(0, pk.words.length - 1)]
+    word = entry.w
+    emoji = entry.e
+
+    const dSet = digraphIndices(word)
+    const dIndices = [...dSet]
+    if (pk.digraph && dIndices.length && Math.random() < 0.6) {
+      missingIndex = dIndices[randInt(0, dIndices.length - 1)]
+    } else {
+      missingIndex = randInt(0, word.length - 1)
+    }
+
+    const answer = word[missingIndex]
+    const pool = new Set([answer])
+    // For digraph letters, add the digraph partner as a sneaky distractor.
+    for (const d of DIGRAPHS) {
+      const at = word.indexOf(d)
+      if (at !== -1 && (missingIndex === at || missingIndex === at + 1)) {
+        pool.add(d[missingIndex === at ? 1 : 0])
+      }
+    }
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz'
+    while (pool.size < 4) {
+      pool.add(alphabet[randInt(0, alphabet.length - 1)])
+    }
+    choices = shuffle([...pool].slice(0, 4))
+
+    if (sayWord) {
+      speakText(word)
+    }
   }
 
   function pick(letter) {
-    if (!word) return
-    selected = letter
-    const ok = letter === correctLetter
-    isCorrect = ok
-    if (ok) {
-      score += 1
-      message = 'Correct!'
+    if (!word || revealed) return
+    if (lockedChoices.includes(letter)) return
+    if (letter === correctLetter) {
+      revealed = true
+      stars += 1
+      streak += 1
+      if (streak > bestStreak) bestStreak = streak
+      saveState()
+      playChime('correct')
+      message = 'Correct! 🎉'
+      messageKind = 'ok'
+      burstConfetti({ count: 18 })
+      if (streak > 0 && streak % 5 === 0) {
+        playChime('star')
+        burstConfetti({ count: 46, spread: 260 })
+        speakText(`${streak} in a row! Amazing!`, { enabled: sayWord })
+        message = `${streak} in a row! ⭐`
+      }
+      advanceTimer = setTimeout(() => newRound(), 950)
     } else {
-      message = `Wrong. The missing letter is "${correctLetter}".`
-    }
-    history = [
-      ...history,
-      {
-        t: Date.now(),
-        word,
-        masked,
-        picked: letter,
-        correctLetter,
-        correct: ok,
-      },
-    ].slice(-50)
-    saveHistory()
-    if (ok) {
-      setTimeout(() => newRound(), 700)
+      streak = 0
+      saveState()
+      playChime('wrong')
+      lockedChoices = [...lockedChoices, letter]
+      message = 'Try again! 💪'
+      messageKind = 'no'
     }
   }
 
+  function hint() {
+    if (!word || revealed || hintUsed) return
+    hintUsed = true
+    const wrongs = choices.filter((c) => c !== correctLetter && !lockedChoices.includes(c))
+    lockedChoices = [...lockedChoices, ...shuffle(wrongs).slice(0, 2)]
+    message = 'Listen carefully! 👂'
+    messageKind = ''
+    speakText(word)
+  }
+
+  function sayTheWord() {
+    speakText(word)
+  }
+
+  function choosePack(id) {
+    if (packId === id) return
+    packId = id
+    saveState()
+    newRound()
+  }
+
+  function toggleMute() {
+    muted = setMuted(!muted)
+  }
+
   onMount(() => {
-    loadHistory()
-    loadHistoryVisibility()
-    loadCustomWords()
+    const s = loadJSON(SAVE_KEY, {})
+    if (s && typeof s === 'object') {
+      if (typeof s.stars === 'number') stars = s.stars
+      if (typeof s.bestStreak === 'number') bestStreak = s.bestStreak
+      if (typeof s.packId === 'string' && PACKS.some((p) => p.id === s.packId)) packId = s.packId
+      if (typeof s.sayWord === 'boolean') sayWord = s.sayWord
+    }
+    muted = isMuted()
     try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.getVoices()
-      }
+      if (speechAvailable()) window.speechSynthesis.getVoices()
     } catch {}
     newRound()
+  })
+
+  onDestroy(() => {
+    if (advanceTimer) {
+      clearTimeout(advanceTimer)
+      advanceTimer = null
+    }
   })
 </script>
 
 <section class="wrap">
-  <div class="top">
-    <div class="title">Missing Letter</div>
-    <div class="desc">Pick the missing letter to complete the word</div>
-    <div class="desc">Score: {score}</div>
-    <div class="desc">Words: {wordSourceLabel}</div>
+  <header class="hero">
+    {#if !artError}
+      <img
+        class="hero-art"
+        src={LETTER_ART_URL}
+        alt="Letter friends mascot"
+        on:error={() => (artError = true)}
+      />
+    {:else}
+      <div class="hero-emoji" aria-hidden="true">🦉✏️📚</div>
+    {/if}
+    <div class="hero-text">
+      <h1>Word Detective</h1>
+      <p>Look at the picture, hear the word, and find the missing letter!</p>
+    </div>
+  </header>
+
+  <div class="packs" role="tablist" aria-label="Word packs">
+    {#each PACKS as p (p.id)}
+      <button
+        class="pack"
+        class:active={p.id === packId}
+        role="tab"
+        aria-selected={p.id === packId}
+        on:click={() => choosePack(p.id)}
+      >
+        <span class="pack-icon">{p.icon}</span>
+        <span>{p.label}</span>
+      </button>
+    {/each}
+  </div>
+
+  <div class="scorebar">
+    <span class="pill">⭐ {stars}</span>
+    <span class="pill" class:hot={streak >= 3}>🔥 {streak} streak</span>
+    <span class="pill">🏆 Best {bestStreak}</span>
+    <button class="icon-btn" on:click={toggleMute} aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}>
+      {muted ? '🔇' : '🔊'}
+    </button>
     <label class="check">
-      <input type="checkbox" bind:checked={sayWord} />
-      <span class="check-label">Audio: say word</span>
+      <input type="checkbox" bind:checked={sayWord} on:change={saveState} />
+      <span>Auto-say</span>
     </label>
   </div>
 
-  <div class="custom">
-    <div class="custom-head">
-      <button class="toggle" on:click={() => (showCustom = !showCustom)}>{showCustom ? 'Hide' : 'Custom Words'}</button>
-      <label class="check">
-        <input
-          type="checkbox"
-          bind:checked={useCustomWords}
-          on:change={() => {
-            saveCustomWords()
-            newRound()
-          }}
-          disabled={customWords.length === 0}
-        />
-        <span class="check-label">Use custom list ({customWords.length})</span>
-      </label>
-    </div>
-    {#if showCustom}
-      <textarea
-        class="words"
-        rows="6"
-        bind:value={customWordsText}
-        placeholder="Enter words (one per line or comma separated)\ncat\ndog\npencil"
-      ></textarea>
-      <div class="custom-actions">
-        <button on:click={applyCustomWords} disabled={customWords.length === 0}>Save</button>
-        <button on:click={clearCustomWords} disabled={!customWordsText}>Clear</button>
-      </div>
-    {/if}
-  </div>
-
   <div class="card">
-    <div class="word" aria-label="word">{masked}</div>
-    <div class="choices" aria-label="choices">
-      {#each choices as c}
-        <button class="choice" on:click={() => pick(c)}>{c}</button>
+    <div class="clue" aria-label="picture clue">{emoji}</div>
+
+    <div class="word-tiles" aria-label="word with missing letter">
+      {#each word.split('') as ch, i}
+        <span
+          class="wtile"
+          class:missing={i === missingIndex && !revealed}
+          class:revealed={i === missingIndex && revealed}
+          class:digraph={digraphSet.has(i)}
+        >
+          {i === missingIndex ? (revealed ? ch : '?') : ch}
+        </span>
       {/each}
     </div>
-    {#if message}
-      <div class="msg" class:ok={isCorrect}>{message}</div>
-    {/if}
-    <div class="actions">
-      <button on:click={() => speak(word)} disabled={!word}>Say Again</button>
-      <button on:click={newRound}>New</button>
-      <button on:click={resetScore}>Reset Score</button>
-    </div>
-  </div>
 
-  <div class="history">
-    <div class="history-head">
-      <div>History <span class="stats">Total: {total} · Correct: {correctCount} · Wrong: {wrongCount} · {correctPct}%</span></div>
-      <div class="history-actions">
-        <button class="toggle" on:click={() => { showHistory = !showHistory; saveHistoryVisibility() }}>{showHistory ? 'Hide' : 'Show'}</button>
-        <button class="clear" on:click={clearHistory}>Clear</button>
-      </div>
+    <div class="choices" aria-label="letter choices">
+      {#each choices as c (c)}
+        <button
+          class="choice"
+          class:good={revealed && c === correctLetter}
+          class:bad={lockedChoices.includes(c)}
+          disabled={lockedChoices.includes(c) || revealed}
+          on:click={() => pick(c)}
+        >
+          {c}
+        </button>
+      {/each}
     </div>
-    {#if !showHistory}
-      <div class="empty">History hidden</div>
-    {:else if history.length === 0}
-      <div class="empty">No attempts yet</div>
-    {:else}
-      <ul>
-        {#each [...history].reverse() as h}
-          <li class:ok={h.correct}>
-            <span class="q">{h.masked} ({h.picked})</span>
-            <span class="r">{h.correct ? 'correct' : `wrong (=${h.correctLetter})`}</span>
-          </li>
-        {/each}
-      </ul>
+
+    {#if message}
+      <div class="msg" class:ok={messageKind === 'ok'} class:no={messageKind === 'no'}>{message}</div>
     {/if}
+
+    <div class="actions">
+      <button class="btn primary" on:click={sayTheWord} disabled={!word || !speechAvailable()}>
+        🔊 Say the word!
+      </button>
+      <button class="btn" on:click={hint} disabled={hintUsed || revealed}>
+        💡 Hint
+      </button>
+      <button class="btn" on:click={newRound}>🔄 New word</button>
+    </div>
   </div>
 </section>
 
 <style>
   .wrap {
     display: grid;
-    gap: .75rem;
+    gap: .8rem;
     justify-items: center;
   }
-  .top {
+
+  .hero {
+    display: flex;
+    align-items: center;
+    gap: .9rem;
+    width: min(92vw, 560px);
+    padding: .8rem 1rem;
+    border-radius: 18px;
+    border: 1px solid #fcd34d;
+    background: linear-gradient(120deg, #fef3c7, #dbeafe 60%, #fce7f3);
+    box-shadow: 0 8px 18px rgba(0, 0, 0, .06);
+  }
+  .hero-art {
+    width: 84px;
+    height: 84px;
+    object-fit: contain;
+    flex: none;
+  }
+  .hero-emoji {
+    width: 84px;
+    height: 84px;
+    flex: none;
     display: grid;
-    gap: .25rem;
-    justify-items: center;
-    text-align: center;
+    place-items: center;
+    font-size: 2rem;
+    background: #ffffff;
+    border-radius: 50%;
+    border: 3px solid #fbbf24;
   }
-  .title {
-    font-weight: 800;
-    color: var(--text-h);
+  .hero-text h1 {
+    margin: 0;
+    font-size: clamp(1.5rem, 3.4vw, 2.1rem);
+    color: #1f2937;
   }
-  .desc {
-    color: var(--text);
+  .hero-text p {
+    margin: .15rem 0 0;
+    color: #4b5563;
     font-size: .95rem;
+    font-weight: 600;
+  }
+
+  .packs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .45rem;
+    justify-content: center;
+    width: min(92vw, 560px);
+  }
+  .pack {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    padding: .45rem .7rem;
+    border-radius: 999px;
+    border: 2px solid #e5e7eb;
+    background: #ffffff;
+    color: #374151;
+    font-weight: 700;
+    font-size: .9rem;
+    cursor: pointer;
+    transition: transform .12s ease, border-color .15s ease, background .15s ease;
+  }
+  .pack:hover {
+    transform: translateY(-2px);
+    border-color: #c7d2fe;
+  }
+  .pack.active {
+    background: #eef2ff;
+    border-color: #6366f1;
+    color: #312e81;
+  }
+  .pack-icon {
+    font-size: 1.05rem;
+  }
+
+  .scorebar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .45rem;
+    justify-content: center;
+    align-items: center;
+    width: min(92vw, 560px);
+  }
+  .pill {
+    padding: .35rem .7rem;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #e5e7eb;
+    font-weight: 800;
+    color: #111827;
+    font-size: .95rem;
+  }
+  .pill.hot {
+    background: #ffedd5;
+    border-color: #fdba74;
+  }
+  .icon-btn {
+    padding: .35rem .6rem;
+    border-radius: 999px;
+    border: 1px solid #e5e7eb;
+    background: #ffffff;
+    font-size: 1rem;
+    cursor: pointer;
   }
   .check {
     display: inline-flex;
     align-items: center;
-    gap: .4rem;
-    user-select: none;
-    color: #111827;
-    background: #f3f4f6;
-    border: 1px solid #e5e7eb;
-    padding: .35rem .55rem;
-    border-radius: .6rem;
-  }
-  .check-label {
-    line-height: 1;
-    color: #111827;
-  }
-  .check input[type="checkbox"] {
-    width: 20px;
-    height: 20px;
-    appearance: none;
-    -webkit-appearance: none;
-    border-radius: 6px;
-    border: 2px solid #9ca3af;
-    background: #e5e7eb;
-    display: grid;
-    place-items: center;
-    position: relative;
-  }
-  .check input[type="checkbox"]:checked {
-    background: #16a34a;
-    border-color: #16a34a;
-  }
-  .check input[type="checkbox"]:checked::after {
-    content: '';
-    width: 6px;
-    height: 12px;
-    border: solid #ffffff;
-    border-width: 0 3px 3px 0;
-    transform: rotate(45deg);
-    margin-top: -2px;
-  }
-  .check input[type="checkbox"]:focus-visible {
-    outline: 3px solid #93c5fd;
-    outline-offset: 2px;
-  }
-  .custom {
-    width: min(92vw, 560px);
-    border: 1px solid #e5e7eb;
-    border-radius: 14px;
-    background: #ffffff;
-    padding: .75rem;
-    display: grid;
-    gap: .5rem;
-  }
-  .custom-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: .5rem;
-  }
-  .words {
-    width: 100%;
-    max-width: 520px;
-    margin: 0 auto;
-    display: block;
-    resize: vertical;
-    padding: .6rem .7rem;
-    border-radius: .7rem;
-    border: 1px solid #d1d5db;
-    background: #f3f4f6;
-    color: #111827;
-    font-size: 1rem;
-    line-height: 1.25;
-  }
-  .custom-actions {
-    display: flex;
-    gap: .5rem;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-  }
-  .card {
-    width: min(92vw, 560px);
-    border: 1px solid #e5e7eb;
-    border-radius: 14px;
-    background: #ffffff;
-    padding: 1rem;
-    display: grid;
-    gap: .75rem;
-    box-shadow: 0 10px 20px rgba(0,0,0,.06);
-  }
-  .word {
-    font-size: 3rem;
-    font-weight: 900;
-    letter-spacing: .08em;
-    color: #111827;
-    text-align: center;
-  }
-  .choices {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: .5rem;
-  }
-  .choice {
-    padding: .75rem 0;
-    border-radius: .8rem;
+    gap: .35rem;
+    padding: .3rem .6rem;
+    border-radius: 999px;
     border: 1px solid #e5e7eb;
     background: #f9fafb;
     color: #111827;
-    font-size: 1.4rem;
-    font-weight: 800;
+    font-weight: 700;
+    font-size: .85rem;
+    user-select: none;
+  }
+
+  .card {
+    width: min(92vw, 560px);
+    border: 1px solid #e5e7eb;
+    border-radius: 18px;
+    background: #ffffff;
+    padding: 1.1rem;
+    display: grid;
+    gap: .9rem;
+    justify-items: center;
+    box-shadow: 0 10px 20px rgba(0, 0, 0, .06);
+  }
+
+  .clue {
+    font-size: 4rem;
+    line-height: 1;
+    filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .15));
+    animation: bob 2.4s ease-in-out infinite;
+  }
+  @keyframes bob {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-6px); }
+  }
+
+  .word-tiles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem;
+    justify-content: center;
+  }
+  .wtile {
+    min-width: 2.6rem;
+    height: 3.1rem;
+    padding: 0 .4rem;
+    display: grid;
+    place-items: center;
+    border-radius: .8rem;
+    border: 2px solid #d1d5db;
+    background: #f9fafb;
+    font-size: 1.9rem;
+    font-weight: 900;
+    color: #111827;
     text-transform: lowercase;
   }
-  .choice:hover {
-    background: #eef2ff;
-    border-color: #c7d2fe;
+  .wtile.digraph {
+    background: #ede9fe;
+    border-color: #c4b5fd;
+    color: #5b21b6;
   }
+  .wtile.missing {
+    background: #fef3c7;
+    border-color: #f59e0b;
+    color: #b45309;
+    animation: wiggle 1.1s ease-in-out infinite;
+  }
+  .wtile.revealed {
+    background: #dcfce7;
+    border-color: #22c55e;
+    color: #166534;
+  }
+  @keyframes wiggle {
+    0%, 100% { transform: rotate(0deg); }
+    25% { transform: rotate(-4deg); }
+    75% { transform: rotate(4deg); }
+  }
+
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .55rem;
+    width: 100%;
+    max-width: 420px;
+  }
+  .choice {
+    padding: .8rem 0;
+    border-radius: .9rem;
+    border: 2px solid #e5e7eb;
+    background: linear-gradient(180deg, #ffffff, #f3f4f6);
+    color: #111827;
+    font-size: 1.6rem;
+    font-weight: 900;
+    text-transform: lowercase;
+    cursor: pointer;
+    transition: transform .1s ease, border-color .15s ease;
+  }
+  .choice:hover:not(:disabled) {
+    transform: translateY(-3px) scale(1.03);
+    border-color: #818cf8;
+  }
+  .choice:disabled {
+    cursor: default;
+    opacity: .55;
+  }
+  .choice.good {
+    background: #dcfce7;
+    border-color: #22c55e;
+    opacity: 1;
+  }
+  .choice.bad {
+    background: #fee2e2;
+    border-color: #fca5a5;
+  }
+
+  .msg {
+    padding: .5rem .9rem;
+    border-radius: .8rem;
+    background: #fef3c7;
+    border: 1px solid #fde68a;
+    color: #111827;
+    font-weight: 800;
+  }
+  .msg.ok {
+    background: #dcfce7;
+    border-color: #86efac;
+  }
+  .msg.no {
+    background: #fee2e2;
+    border-color: #fca5a5;
+  }
+
   .actions {
     display: flex;
     gap: .5rem;
     justify-content: center;
     flex-wrap: wrap;
   }
-  button {
+  .btn {
     padding: .55rem 1rem;
-    border-radius: .7rem;
+    border-radius: .8rem;
     border: 1px solid #e5e7eb;
     background: #f9fafb;
     color: #111827;
+    font-weight: 800;
+    cursor: pointer;
   }
-  .msg {
-    text-align: center;
-    padding: .55rem .8rem;
-    border-radius: .7rem;
-    background: #fef3c7;
-    border: 1px solid #fde68a;
-    color: #111827;
+  .btn.primary {
+    background: #dbeafe;
+    border-color: #93c5fd;
   }
-  .msg.ok {
-    background: #dcfce7;
-    border-color: #86efac;
+  .btn:disabled {
+    opacity: .5;
+    cursor: default;
   }
-  .history {
-    width: min(92vw, 560px);
-    display: grid;
-    gap: .5rem;
+  .btn:not(:disabled):active {
+    transform: scale(.97);
   }
-  .history-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    color: var(--text-h);
+
+  @media (max-width: 480px) {
+    .wtile {
+      min-width: 2.1rem;
+      height: 2.6rem;
+      font-size: 1.5rem;
+    }
+    .clue {
+      font-size: 3.2rem;
+    }
   }
-  .history-actions {
-    display: inline-flex;
-    gap: .5rem;
-  }
-  .history-head .stats {
-    margin-left: .5rem;
-    color: #111827;
-    font-size: .9rem;
-  }
-  .history .clear {
-    padding: .3rem .6rem;
-    border-radius: .5rem;
-    border: 1px solid #e5e7eb;
-    background: #f9fafb;
-    color: #111827;
-  }
-  .history .toggle {
-    padding: .3rem .6rem;
-    border-radius: .5rem;
-    border: 1px solid #e5e7eb;
-    background: #eef2ff;
-    color: #111827;
-  }
-  .history ul {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: grid;
-    gap: 6px;
-    max-height: 220px;
-    overflow: auto;
-  }
-  .history li {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: .5rem;
-    font-size: .95rem;
-    padding: .4rem .6rem;
-    border: 1px solid #e5e7eb;
-    border-radius: .5rem;
-    background: #fff;
-  }
-  .history li.ok {
-    border-color: #86efac;
-    background: #f0fdf4;
-  }
-  .history .q { color: #111827; }
-  .history .r { color: #111827; }
 </style>

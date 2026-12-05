@@ -1,352 +1,255 @@
 <script>
   import { onDestroy, onMount } from 'svelte'
+  import {
+    LETTER_ART_URL,
+    LOWER_STROKES,
+    UPPER_STROKES,
+    YEAR2_WORDS,
+    arrowPath,
+    burstConfetti,
+    endPoint,
+    isMuted,
+    loadJSON,
+    playChime,
+    playStrokeDemo,
+    pointAtT,
+    progressOnPolylineForward,
+    randomPraise,
+    saveJSON,
+    setMuted,
+    speakText,
+    speechAvailable,
+    starsForMistakes,
+    strokePath,
+    svgPointFromEvent,
+    trailPath,
+    waypointTsForPoly,
+    waypointsForPoly,
+  } from './letterHelpers.js'
 
-  const SETTINGS_KEY = 'copybook_print_settings'
-  const SCORE_KEY = 'copybook_print_score'
+  const SETTINGS_KEY = 'cp2_settings'
+  const STARS_KEY = 'cp2_stars'
 
-  const PANGRAMS = [
-    'THE QUICK BROWN FOX JUMPS OVER A LAZY DOG',
-    'PACK MY BOX WITH FIVE DOZEN LIQUOR JUGS',
-    'SPHINX OF BLACK QUARTZ, JUDGE MY VOW',
-    'HOW VEXINGLY QUICK DAFT ZEBRAS JUMP',
-    'WALTZ, BAD NYMPH, FOR QUICK JIGS VEX',
-    'JIVED FOX NYMPH GRABS QUICK WALTZ',
+  const MODES = [
+    { id: 'pair', label: 'Aa pairs', hint: 'Capital + small together' },
+    { id: 'upper', label: 'ABC', hint: 'Capital letters' },
+    { id: 'lower', label: 'abc', hint: 'Small letters' },
+    { id: 'word', label: 'Words', hint: 'Short words' },
   ]
 
-  const LETTERS = {
-    A: { strokes: [[[24, 90], [50, 10], [76, 90]], [[33, 60], [67, 60]]] },
-    B: { strokes: [[[26, 10], [26, 90]], [[26, 10], [70, 25], [62, 45], [26, 45]], [[26, 45], [74, 62], [66, 90], [26, 90]]] },
-    C: { strokes: [[[78, 22], [62, 12], [40, 12], [24, 28], [20, 50], [24, 72], [40, 88], [62, 88], [78, 78]]] },
-    D: { strokes: [[[26, 10], [26, 90]], [[26, 10], [72, 30], [72, 70], [26, 90]]] },
-    E: { strokes: [[[26, 10], [26, 90]], [[26, 10], [78, 10]], [[26, 50], [66, 50]], [[26, 90], [78, 90]]] },
-    F: { strokes: [[[26, 10], [26, 90]], [[26, 10], [78, 10]], [[26, 50], [66, 50]]] },
-    G: { strokes: [[[78, 22], [62, 12], [40, 12], [24, 28], [20, 50], [24, 72], [40, 88], [62, 88], [78, 78], [66, 62], [56, 62]]] },
-    H: { strokes: [[[26, 10], [26, 90]], [[74, 10], [74, 90]], [[26, 50], [74, 50]]] },
-    I: { strokes: [[[32, 10], [68, 10]], [[50, 10], [50, 90]], [[32, 90], [68, 90]]] },
-    J: { strokes: [[[30, 10], [70, 10]], [[62, 10], [62, 74], [54, 88], [36, 84], [28, 70]]] },
-    K: { strokes: [[[26, 10], [26, 90]], [[74, 10], [30, 52]], [[36, 50], [74, 90]]] },
-    L: { strokes: [[[26, 10], [26, 90]], [[26, 90], [78, 90]]] },
-    M: { strokes: [[[22, 90], [22, 10]], [[22, 10], [50, 55]], [[50, 55], [78, 10]], [[78, 10], [78, 90]]] },
-    N: { strokes: [[[26, 90], [26, 10]], [[26, 10], [74, 90]], [[74, 90], [74, 10]]] },
-    O: { strokes: [[[50, 10], [32, 18], [22, 36], [22, 64], [32, 82], [50, 90], [68, 82], [78, 64], [78, 36], [68, 18], [50, 10]]] },
-    P: { strokes: [[[26, 10], [26, 90]], [[26, 10], [72, 28], [62, 46], [26, 46]]] },
-    Q: { strokes: [[[50, 10], [32, 18], [22, 36], [22, 64], [32, 82], [50, 90], [68, 82], [78, 64], [78, 36], [68, 18], [50, 10]], [[58, 70], [78, 92]]] },
-    R: { strokes: [[[26, 10], [26, 90]], [[26, 10], [72, 28], [62, 46], [26, 46]], [[26, 46], [78, 90]]] },
-    S: { strokes: [[[76, 22], [60, 12], [40, 14], [28, 26], [44, 46], [62, 56], [76, 70], [62, 88], [40, 88], [26, 78]]] },
-    T: { strokes: [[[24, 10], [76, 10]], [[50, 10], [50, 90]]] },
-    U: { strokes: [[[26, 10], [26, 70], [34, 86], [66, 86], [74, 70], [74, 10]]] },
-    V: { strokes: [[[24, 10], [50, 90], [76, 10]]] },
-    W: { strokes: [[[22, 10], [30, 90]], [[30, 90], [50, 55]], [[50, 55], [70, 90]], [[70, 90], [78, 10]]] },
-    X: { strokes: [[[26, 10], [74, 90]], [[74, 10], [26, 90]]] },
-    Y: { strokes: [[[26, 10], [50, 44], [74, 10]], [[50, 44], [50, 90]]] },
-    Z: { strokes: [[[26, 10], [74, 10]], [[74, 10], [26, 90]], [[26, 90], [74, 90]]] },
-  }
+  const LETTER_KEYS = Object.keys(UPPER_STROKES)
 
-  const LOWER = {
-    a: { strokes: [[[66, 58], [56, 54], [42, 54], [34, 62], [34, 78], [42, 88], [56, 88], [66, 78], [66, 62], [66, 90]]] },
-    b: { strokes: [[[36, 20], [36, 90]], [[36, 54], [56, 54], [66, 64], [66, 78], [56, 88], [36, 82]]] },
-    c: { strokes: [[[66, 62], [56, 54], [42, 56], [34, 66], [34, 78], [42, 88], [56, 88], [66, 80]]] },
-    d: { strokes: [[[62, 62], [54, 54], [42, 54], [34, 62], [34, 78], [42, 88], [56, 88], [66, 78], [66, 64], [62, 62]], [[66, 20], [66, 90]]] },
-    e: { strokes: [[[34, 72], [66, 72], [62, 60], [50, 54], [40, 58], [36, 68], [40, 84], [56, 88], [66, 80]]] },
-    f: { strokes: [[[56, 20], [48, 26], [44, 38], [44, 72], [50, 90]], [[34, 50], [66, 50]]] },
-    g: { strokes: [[[54, 54], [42, 58], [36, 70], [40, 84], [54, 88], [68, 84], [72, 70], [66, 58], [54, 54]], [[66, 84], [62, 96], [44, 98], [34, 92]]] },
-    h: { strokes: [[[36, 20], [36, 90]], [[36, 54], [36, 54], [46, 50], [60, 52], [66, 64], [66, 90]]] },
-    i: { strokes: [[[50, 54], [50, 90]], [[50, 34], [50, 36]]] },
-    j: { strokes: [[[54, 54], [54, 92], [46, 98], [36, 92]], [[54, 34], [54, 36]]] },
-    k: { strokes: [[[36, 20], [36, 90]], [[66, 56], [40, 72]], [[44, 68], [68, 90]]] },
-    l: { strokes: [[[50, 20], [50, 90]]] },
-    m: { strokes: [[[22, 54], [22, 90]], [[22, 54], [34, 50], [46, 52], [50, 64], [50, 90]], [[50, 54], [62, 50], [74, 52], [78, 64], [78, 90]]] },
-    n: { strokes: [[[36, 54], [36, 90]], [[36, 54], [48, 50], [60, 52], [66, 64], [66, 90]]] },
-    o: { strokes: [[[54, 54], [42, 58], [36, 70], [40, 84], [54, 88], [68, 84], [72, 70], [66, 58], [54, 54]]] },
-    p: { strokes: [[[36, 54], [36, 96]], [[36, 54], [56, 54], [66, 64], [66, 78], [56, 88], [36, 82]]] },
-    q: { strokes: [[[54, 54], [42, 58], [36, 70], [40, 84], [54, 88], [68, 84], [72, 70], [66, 58], [54, 54]], [[66, 82], [66, 96]]] },
-    r: { strokes: [[[36, 54], [36, 90]], [[36, 62], [46, 52], [60, 56]]] },
-    s: { strokes: [[[66, 60], [56, 54], [44, 56], [54, 68], [68, 76], [58, 88], [44, 84]]] },
-    t: { strokes: [[[50, 20], [50, 90]], [[34, 54], [66, 54]]] },
-    u: { strokes: [[[36, 54], [36, 78], [42, 88], [56, 88], [62, 78], [62, 54], [62, 90]]] },
-    v: { strokes: [[[36, 54], [50, 90], [64, 54]]] },
-    w: { strokes: [[[26, 54], [36, 90], [50, 66], [64, 90], [74, 54]]] },
-    x: { strokes: [[[36, 54], [66, 90]], [[66, 54], [36, 90]]] },
-    y: { strokes: [[[36, 54], [50, 76], [64, 54]], [[50, 76], [50, 96], [40, 98]]] },
-    z: { strokes: [[[36, 54], [66, 54], [36, 90], [66, 90]]] },
-  }
-
-  let pangram = PANGRAMS[0]
-  let pangramIndex = -1
+  let mode = 'pair'
   let letterCap = 'A'
   let letterSmall = 'a'
-  let capStrokeIndex = 0
-  let smallStrokeIndex = 0
-  let message = ''
-
+  let word = ''
+  let wordIndex = 0
+  let mistakes = 0
+  let message = 'Trace both letters: start at the blue dot.'
   let sayLetter = true
   let tolerance = 16
-  let score = 0
-  let didMount = false
+  let muted = false
+  let artError = false
 
-  let capSvgEl = {
-    setPointerCapture(pointerId) {
-      pointerId
-    },
-    getBoundingClientRect() {
-      return { left: 0, top: 0, width: 1, height: 1 }
-    },
-  }
+  let starsMap = {}
+
+  let capSvgEl
+  let smallSvgEl
+  let boardsEl
+
   let capDrawing = false
   let capBad = false
   let capLastT = 0
   let capStartOk = false
   let capWaypointIndex = 0
   let capTrail = []
+  let capStrokeIndex = 0
+  let capSparkles = []
 
-  let smallSvgEl = {
-    setPointerCapture(pointerId) {
-      pointerId
-    },
-    getBoundingClientRect() {
-      return { left: 0, top: 0, width: 1, height: 1 }
-    },
-  }
   let smallDrawing = false
   let smallBad = false
   let smallLastT = 0
   let smallStartOk = false
   let smallWaypointIndex = 0
   let smallTrail = []
+  let smallStrokeIndex = 0
+  let smallSparkles = []
 
-  let finishTimer = null
+  let sparkleId = 0
 
-  $: capTotal = LETTERS[letterCap]?.strokes?.length || 0
-  $: smallTotal = LOWER[letterSmall]?.strokes?.length || 0
+  let capDemoDot = null
+  let capDemoIdx = -1
+  let smallDemoDot = null
+  let smallDemoIdx = -1
+  let cancelCapDemo = null
+  let cancelSmallDemo = null
+  let demoTimer = null
+  let advanceTimer = null
 
-  function speak(text) {
-    if (!sayLetter) return
-    if (!text) return
-    if (typeof window === 'undefined') return
-    if (!('speechSynthesis' in window)) return
-    window.speechSynthesis.cancel()
-    const u = new SpeechSynthesisUtterance(String(text))
-    u.rate = 0.9
-    u.lang = 'en-US'
-    window.speechSynthesis.speak(u)
+  $: capStrokes = UPPER_STROKES[letterCap]?.strokes || []
+  $: smallStrokes = LOWER_STROKES[letterSmall]?.strokes || []
+  $: capTotal = capStrokes.length
+  $: smallTotal = smallStrokes.length
+  $: showCap = mode !== 'lower'
+  $: showSmall = mode !== 'upper'
+  $: isWord = mode === 'word'
+  $: totalStars = Object.values(starsMap).reduce((a, b) => a + (b || 0), 0)
+  $: letterStars = starsMap[letterCap] || 0
+
+  function saveSettings() {
+    saveJSON(SETTINGS_KEY, { mode, sayLetter, tolerance })
   }
 
-  function load() {
-    try {
-      const raw = localStorage.getItem(SETTINGS_KEY)
-      if (raw) {
-        const s = JSON.parse(raw)
-        if (s && typeof s === 'object') {
-          if (typeof s.sayLetter === 'boolean') sayLetter = s.sayLetter
-          if (typeof s.tolerance === 'number') tolerance = Math.max(10, Math.min(28, s.tolerance))
+  function saveStars() {
+    saveJSON(STARS_KEY, starsMap)
+  }
+
+  function stopDemos() {
+    if (cancelCapDemo) {
+      cancelCapDemo()
+      cancelCapDemo = null
+    }
+    if (cancelSmallDemo) {
+      cancelSmallDemo()
+      cancelSmallDemo = null
+    }
+    if (demoTimer) {
+      clearTimeout(demoTimer)
+      demoTimer = null
+    }
+    capDemoDot = null
+    capDemoIdx = -1
+    smallDemoDot = null
+    smallDemoIdx = -1
+  }
+
+  function watchDemo() {
+    stopDemos()
+    message = 'Watch how to draw! 👀'
+    if (showCap && capStrokes.length) {
+      cancelCapDemo = playStrokeDemo(
+        capStrokes,
+        (x, y, si) => {
+          capDemoDot = { x, y }
+          capDemoIdx = si
+        },
+        () => {
+          capDemoDot = null
+          capDemoIdx = -1
+          cancelCapDemo = null
         }
-      }
-    } catch {}
-    try {
-      const raw = localStorage.getItem(SCORE_KEY)
-      if (raw) score = parseInt(raw, 10) || 0
-    } catch {}
-  }
-
-  function persist(nextSayLetter, nextTolerance, nextScore) {
-    if (!didMount) return
-    try {
-      localStorage.setItem(
-        SETTINGS_KEY,
-        JSON.stringify({ sayLetter: !!nextSayLetter, tolerance: nextTolerance })
       )
-    } catch {}
-    try {
-      localStorage.setItem(SCORE_KEY, String(nextScore))
-    } catch {}
-  }
-
-  function strokePath(points) {
-    if (!points?.length) return ''
-    return `M ${points.map((p) => `${p[0]} ${p[1]}`).join(' L ')}`
-  }
-
-  function trailPath(points) {
-    if (!points?.length) return ''
-    return `M ${points.map((p) => `${p.x} ${p.y}`).join(' L ')}`
-  }
-
-  function polylineLength(points) {
-    let sum = 0
-    for (let i = 1; i < points.length; i++) {
-      const dx = points[i][0] - points[i - 1][0]
-      const dy = points[i][1] - points[i - 1][1]
-      sum += Math.hypot(dx, dy)
     }
-    return sum
-  }
-
-  function projectPointToSegment(px, py, ax, ay, bx, by) {
-    const vx = bx - ax
-    const vy = by - ay
-    const wx = px - ax
-    const wy = py - ay
-    const vv = vx * vx + vy * vy
-    const t = vv === 0 ? 0 : (wx * vx + wy * vy) / vv
-    const tt = Math.max(0, Math.min(1, t))
-    const cx = ax + tt * vx
-    const cy = ay + tt * vy
-    return { tt, cx, cy, dist: Math.hypot(px - cx, py - cy) }
-  }
-
-  function progressOnPolyline(px, py, poly) {
-    let best = { dist: Infinity, t: 0 }
-    let walked = 0
-    for (let i = 1; i < poly.length; i++) {
-      const [ax, ay] = poly[i - 1]
-      const [bx, by] = poly[i]
-      const segLen = Math.hypot(bx - ax, by - ay)
-      const proj = projectPointToSegment(px, py, ax, ay, bx, by)
-      if (proj.dist < best.dist) {
-        best = { dist: proj.dist, t: walked + proj.tt * segLen }
-      }
-      walked += segLen
+    if (showSmall && smallStrokes.length) {
+      cancelSmallDemo = playStrokeDemo(
+        smallStrokes,
+        (x, y, si) => {
+          smallDemoDot = { x, y }
+          smallDemoIdx = si
+        },
+        () => {
+          smallDemoDot = null
+          smallDemoIdx = -1
+          cancelSmallDemo = null
+        }
+      )
     }
-    const total = Math.max(1, polylineLength(poly))
-    return { dist: best.dist, t01: Math.max(0, Math.min(1, best.t / total)) }
   }
 
-  function progressOnPolylineForward(px, py, poly, minT01) {
-    let best = { dist: Infinity, t01: 0 }
-    let walked = 0
-    const total = Math.max(1, polylineLength(poly))
-    for (let i = 1; i < poly.length; i++) {
-      const [ax, ay] = poly[i - 1]
-      const [bx, by] = poly[i]
-      const segLen = Math.hypot(bx - ax, by - ay)
-      const proj = projectPointToSegment(px, py, ax, ay, bx, by)
-      const t01 = Math.max(0, Math.min(1, (walked + proj.tt * segLen) / total))
-      if (t01 + 0.03 < minT01) {
-        walked += segLen
-        continue
-      }
-      if (proj.dist < best.dist) best = { dist: proj.dist, t01 }
-      walked += segLen
+  function scheduleDemo() {
+    stopDemos()
+    demoTimer = setTimeout(() => {
+      demoTimer = null
+      watchDemo()
+    }, 450)
+  }
+
+  function resetSide(side) {
+    if (side === 'cap') {
+      capStrokeIndex = 0
+      capDrawing = false
+      capBad = false
+      capLastT = 0
+      capStartOk = false
+      capWaypointIndex = 0
+      capTrail = []
+    } else {
+      smallStrokeIndex = 0
+      smallDrawing = false
+      smallBad = false
+      smallLastT = 0
+      smallStartOk = false
+      smallWaypointIndex = 0
+      smallTrail = []
     }
-    if (best.dist !== Infinity) return best
-    return progressOnPolyline(px, py, poly)
   }
 
-  function isCurved(poly) {
-    return Array.isArray(poly) && poly.length >= 5
+  function resetLetterState() {
+    resetSide('cap')
+    resetSide('small')
+    mistakes = 0
+    message = mode === 'word'
+      ? `Let's write "${word}"! Trace both letters.`
+      : 'Trace both letters: start at the blue dot.'
   }
 
-  function waypointTsForPoly(poly) {
-    if (!isCurved(poly)) return []
-    return [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
-  }
-
-  function pointAtT(poly, t01) {
-    const total = Math.max(1, polylineLength(poly))
-    const target = Math.max(0, Math.min(1, t01)) * total
-    let walked = 0
-    for (let i = 1; i < poly.length; i++) {
-      const [ax, ay] = poly[i - 1]
-      const [bx, by] = poly[i]
-      const segLen = Math.hypot(bx - ax, by - ay)
-      if (walked + segLen >= target) {
-        const tt = segLen === 0 ? 0 : (target - walked) / segLen
-        return { x: ax + (bx - ax) * tt, y: ay + (by - ay) * tt }
-      }
-      walked += segLen
+  function selectLetter(ch, { demo = true, speak = true } = {}) {
+    const cap = String(ch).toUpperCase()
+    if (!UPPER_STROKES[cap]) return
+    if (advanceTimer) {
+      clearTimeout(advanceTimer)
+      advanceTimer = null
     }
-    const last = poly[poly.length - 1]
-    return { x: last[0], y: last[1] }
+    letterCap = cap
+    letterSmall = cap.toLowerCase()
+    resetLetterState()
+    if (speak) speakText(cap, { enabled: sayLetter })
+    if (demo) scheduleDemo()
+    else stopDemos()
   }
 
-  function waypointsForPoly(poly) {
-    const ts = waypointTsForPoly(poly)
-    return ts.map((t01) => ({ t01, ...pointAtT(poly, t01) }))
+  function newWord() {
+    const pool = YEAR2_WORDS.filter((w) => w !== word)
+    word = pool[Math.floor(Math.random() * pool.length)] || YEAR2_WORDS[0]
+    wordIndex = 0
+    selectLetter(word[0], { speak: false })
+    speakText(word, { enabled: sayLetter })
   }
 
-  function svgPointFromEventOnEl(e, el) {
-    const rect = el?.getBoundingClientRect()
-    if (!rect) return { x: 0, y: 0 }
-    const clientX = 'touches' in e ? e.touches[0]?.clientX : e.clientX
-    const clientY = 'touches' in e ? e.touches[0]?.clientY : e.clientY
-    const x = ((clientX - rect.left) / rect.width) * 100
-    const y = ((clientY - rect.top) / rect.height) * 100
-    return { x, y }
-  }
-
-  function setLetter(nextLetter, nextIndex) {
-    letterCap = nextLetter
-    letterSmall = String(nextLetter).toLowerCase()
-    pangramIndex = nextIndex
-    capStrokeIndex = 0
-    smallStrokeIndex = 0
-    capBad = false
-    capLastT = 0
-    capStartOk = false
-    capWaypointIndex = 0
-    capTrail = []
-    smallBad = false
-    smallLastT = 0
-    smallStartOk = false
-    smallWaypointIndex = 0
-    smallTrail = []
-    message = 'Trace both: capital on the left, lowercase on the right.'
-    speak(letterCap)
-  }
-
-  function nextLetterFromPangram() {
-    const s = pangram
-    for (let i = pangramIndex + 1; i < s.length; i++) {
-      const ch = s[i]
-      if (ch >= 'A' && ch <= 'Z') {
-        setLetter(ch, i)
-        return
-      }
+  function chooseMode(id) {
+    if (mode === id) return
+    mode = id
+    saveSettings()
+    if (mode === 'word') {
+      newWord()
+    } else {
+      selectLetter(letterCap)
     }
-    for (let i = 0; i < s.length; i++) {
-      const ch = s[i]
-      if (ch >= 'A' && ch <= 'Z') {
-        setLetter(ch, i)
-        return
-      }
-    }
-    setLetter('A', -1)
   }
 
-  function newPangram() {
-    if (finishTimer) {
-      clearTimeout(finishTimer)
-      finishTimer = null
+  function emitSparkle(side, x, y) {
+    sparkleId += 1
+    const id = sparkleId
+    const sp = { id, x, y, hue: (id * 67) % 360, size: 1.8 + Math.random() * 2.4 }
+    if (side === 'cap') {
+      capSparkles = [...capSparkles.slice(-50), sp]
+    } else {
+      smallSparkles = [...smallSparkles.slice(-50), sp]
     }
-    pangram = PANGRAMS[Math.floor(Math.random() * PANGRAMS.length)]
-    pangramIndex = -1
-    nextLetterFromPangram()
-  }
-
-  function restartLetter() {
-    if (finishTimer) {
-      clearTimeout(finishTimer)
-      finishTimer = null
-    }
-    capStrokeIndex = 0
-    smallStrokeIndex = 0
-    capBad = false
-    capLastT = 0
-    capStartOk = false
-    capWaypointIndex = 0
-    capTrail = []
-    smallBad = false
-    smallLastT = 0
-    smallStartOk = false
-    smallWaypointIndex = 0
-    smallTrail = []
-    message = 'Trace both: capital on the left, lowercase on the right.'
-    speak(letterCap)
+    setTimeout(() => {
+      capSparkles = capSparkles.filter((s) => s.id !== id)
+      smallSparkles = smallSparkles.filter((s) => s.id !== id)
+    }, 700)
   }
 
   function currentStroke(side) {
-    if (side === 'cap') return LETTERS[letterCap]?.strokes?.[capStrokeIndex] || null
-    return LOWER[letterSmall]?.strokes?.[smallStrokeIndex] || null
+    if (side === 'cap') return capStrokes[capStrokeIndex] || null
+    return smallStrokes[smallStrokeIndex] || null
+  }
+
+  function setBad(side) {
+    if (side === 'cap') capBad = true
+    else smallBad = true
   }
 
   function tick(side, x, y) {
@@ -355,8 +258,7 @@
     const minT01 = side === 'cap' ? capLastT : smallLastT
     const p = progressOnPolylineForward(x, y, poly, minT01)
     if (p.dist > tolerance) {
-      if (side === 'cap') capBad = true
-      else smallBad = true
+      setBad(side)
       return
     }
     const wts = waypointTsForPoly(poly)
@@ -365,28 +267,22 @@
       const radius = tolerance * 1.15
       if (side === 'cap') {
         while (capWaypointIndex < wts.length) {
-          const wt = wts[capWaypointIndex]
-          const wp = pointAtT(poly, wt)
-          const near = Math.hypot(x - wp.x, y - wp.y) <= radius
-          if (near || p.t01 >= wt - slack) capWaypointIndex += 1
-          else break
+          const wp = pointAtT(poly, wts[capWaypointIndex])
+          if (Math.hypot(x - wp.x, y - wp.y) <= radius || p.t01 >= wts[capWaypointIndex] - slack) {
+            capWaypointIndex += 1
+          } else break
         }
       } else {
         while (smallWaypointIndex < wts.length) {
-          const wt = wts[smallWaypointIndex]
-          const wp = pointAtT(poly, wt)
-          const near = Math.hypot(x - wp.x, y - wp.y) <= radius
-          if (near || p.t01 >= wt - slack) smallWaypointIndex += 1
-          else break
+          const wp = pointAtT(poly, wts[smallWaypointIndex])
+          if (Math.hypot(x - wp.x, y - wp.y) <= radius || p.t01 >= wts[smallWaypointIndex] - slack) {
+            smallWaypointIndex += 1
+          } else break
         }
       }
     }
-    if (side === 'cap' && p.t01 + 0.02 < capLastT) {
-      capBad = true
-      return
-    }
-    if (side === 'small' && p.t01 + 0.02 < smallLastT) {
-      smallBad = true
+    if (p.t01 + 0.02 < minT01) {
+      setBad(side)
       return
     }
     if (side === 'cap') capLastT = Math.max(capLastT, p.t01)
@@ -398,36 +294,39 @@
     if (!el) return
     e.preventDefault?.()
     if (typeof e?.pointerId === 'number') el.setPointerCapture?.(e.pointerId)
-
     const poly = currentStroke(side)
-    if (!poly || !poly.length) return
-    const total = side === 'cap' ? LETTERS[letterCap]?.strokes?.length || 0 : LOWER[letterSmall]?.strokes?.length || 0
     const idx = side === 'cap' ? capStrokeIndex : smallStrokeIndex
-    if (idx >= total) return
+    const total = side === 'cap' ? capTotal : smallTotal
+    if (!poly || idx >= total) return
+    stopDemos()
 
-    const p = svgPointFromEventOnEl(e, el)
+    const p = svgPointFromEvent(e, el)
     const [sx, sy] = poly[0]
     if (Math.hypot(p.x - sx, p.y - sy) > tolerance * 1.2) {
+      setBad(side)
       if (side === 'cap') capDrawing = false
       else smallDrawing = false
-      if (side === 'cap') capBad = true
-      else smallBad = true
-      message = side === 'cap' ? 'Capital: start at the dot.' : 'Lowercase: start at the dot.'
+      message = side === 'cap' ? 'Capital: start at the blue dot! 🔵' : 'Small letter: start at the blue dot! 🔵'
       return
     }
 
-    if (side === 'cap') capDrawing = true
-    else smallDrawing = true
-    if (side === 'cap') capBad = false
-    else smallBad = false
-    if (side === 'cap') capLastT = 0
-    else smallLastT = 0
-    if (side === 'cap') capStartOk = true
-    else smallStartOk = true
-    if (side === 'cap') capWaypointIndex = 0
-    else smallWaypointIndex = 0
-    if (side === 'cap') capTrail = [p]
-    else smallTrail = [p]
+    if (side === 'cap') {
+      capDrawing = true
+      capBad = false
+      capLastT = 0
+      capStartOk = true
+      capWaypointIndex = 0
+      capTrail = [p]
+    } else {
+      smallDrawing = true
+      smallBad = false
+      smallLastT = 0
+      smallStartOk = true
+      smallWaypointIndex = 0
+      smallTrail = [p]
+    }
+    emitSparkle(side, p.x, p.y)
+    message = side === 'cap' ? 'Capital: follow the line!' : 'Small letter: follow the line!'
     tick(side, p.x, p.y)
   }
 
@@ -436,9 +335,10 @@
     if (side === 'small' && !smallDrawing) return
     e.preventDefault?.()
     const el = side === 'cap' ? capSvgEl : smallSvgEl
-    const p = svgPointFromEventOnEl(e, el)
+    const p = svgPointFromEvent(e, el)
     if (side === 'cap') capTrail = [...capTrail, p]
     else smallTrail = [...smallTrail, p]
+    emitSparkle(side, p.x, p.y)
     tick(side, p.x, p.y)
   }
 
@@ -447,169 +347,248 @@
     if (side === 'small' && !smallDrawing) return
     if (side === 'cap') capDrawing = false
     else smallDrawing = false
+
     const startOk = side === 'cap' ? capStartOk : smallStartOk
     const bad = side === 'cap' ? capBad : smallBad
     const lastT = side === 'cap' ? capLastT : smallLastT
+    const label = side === 'cap' ? 'Capital' : 'Small letter'
+
     if (!startOk) {
-      message = side === 'cap' ? 'Capital: start at the dot.' : 'Lowercase: start at the dot.'
+      message = `${label}: start at the blue dot! 🔵`
       return
     }
     if (bad) {
-      message = side === 'cap' ? 'Capital: try again — stay on the line.' : 'Lowercase: try again — stay on the line.'
+      mistakes += 1
+      playChime('wrong')
+      message = `${label}: try again — stay on the line. You can do it!`
       return
     }
     if (lastT < 0.92) {
-      message = side === 'cap' ? 'Capital: keep going to the end of the stroke.' : 'Lowercase: keep going to the end of the stroke.'
+      mistakes += 1
+      message = `${label}: keep going to the end of the stroke!`
       return
     }
-
     const poly = currentStroke(side)
     const wts = waypointTsForPoly(poly)
     const wIndex = side === 'cap' ? capWaypointIndex : smallWaypointIndex
     if (wts.length && wIndex < wts.length) {
-      message = side === 'cap' ? 'Capital: follow the dots around the curve.' : 'Lowercase: follow the dots around the curve.'
-      return
-    }
-
-    if (side === 'cap') capStrokeIndex += 1
-    else smallStrokeIndex += 1
-
-    if (side === 'cap') capTrail = []
-    else smallTrail = []
-    if (side === 'cap') capLastT = 0
-    else smallLastT = 0
-    if (side === 'cap') capStartOk = false
-    else smallStartOk = false
-    if (side === 'cap') capWaypointIndex = 0
-    else smallWaypointIndex = 0
-
-    const capTotal = LETTERS[letterCap]?.strokes?.length || 0
-    const smallTotal = LOWER[letterSmall]?.strokes?.length || 0
-    const capDone = capStrokeIndex >= capTotal
-    const smallDone = smallStrokeIndex >= smallTotal
-
-    if (capDone && smallDone) {
-      score += 1
-      message = 'Nice! Letter pair complete.'
-      if (finishTimer) clearTimeout(finishTimer)
-      finishTimer = setTimeout(() => nextLetterFromPangram(), 650)
+      message = `${label}: follow the dots around the curve!`
       return
     }
 
     if (side === 'cap') {
-      if (capStrokeIndex >= capTotal) message = 'Capital done. Now finish the lowercase.'
-      else message = `Capital: stroke ${capStrokeIndex + 1}.`
+      capStrokeIndex += 1
+      capTrail = []
+      capLastT = 0
+      capStartOk = false
+      capWaypointIndex = 0
     } else {
-      if (smallStrokeIndex >= smallTotal) message = 'Lowercase done. Now finish the capital.'
-      else message = `Lowercase: stroke ${smallStrokeIndex + 1}.`
+      smallStrokeIndex += 1
+      smallTrail = []
+      smallLastT = 0
+      smallStartOk = false
+      smallWaypointIndex = 0
+    }
+    playChime('pop')
+
+    const capDone = capStrokeIndex >= capTotal
+    const smallDone = smallStrokeIndex >= smallTotal
+    const done =
+      mode === 'upper' ? capDone : mode === 'lower' ? smallDone : capDone && smallDone
+
+    if (done) {
+      letterComplete()
+      return
+    }
+
+    if (side === 'cap') {
+      message = capDone ? 'Capital done! Now finish the small letter.' : `Capital: stroke ${capStrokeIndex + 1}.`
+    } else {
+      message = smallDone ? 'Small letter done! Now finish the capital.' : `Small letter: stroke ${smallStrokeIndex + 1}.`
     }
   }
 
-  function resetScore() {
-    score = 0
-  }
-
-  function arrowPath(poly, t01) {
-    if (!poly || poly.length < 2) return ''
-    const start = Math.max(0, Math.min(1, t01 || 0))
-    const end = Math.max(0, Math.min(1, start + 0.18))
-    if (end <= start + 0.001) return ''
-    const steps = 6
-    const points = []
-    for (let i = 0; i <= steps; i++) {
-      const tt = start + (end - start) * (i / steps)
-      points.push(pointAtT(poly, tt))
+  function celebrate() {
+    const r = boardsEl?.getBoundingClientRect?.()
+    if (r) {
+      burstConfetti({ count: 30, x: r.left + r.width / 2, y: r.top + r.height * 0.4, spread: 180 })
+    } else {
+      burstConfetti({ count: 30 })
     }
-    return `M ${points.map((p) => `${p.x} ${p.y}`).join(' L ')}`
   }
 
-  function endPoint(poly) {
-    if (!poly || !poly.length) return null
-    const last = poly[poly.length - 1]
-    return { x: last[0], y: last[1] }
+  function letterComplete() {
+    const earned = starsForMistakes(mistakes)
+    if (earned > (starsMap[letterCap] || 0)) {
+      starsMap = { ...starsMap, [letterCap]: earned }
+      saveStars()
+    }
+    playChime('win')
+    celebrate()
+
+    if (mode === 'word') {
+      wordIndex += 1
+      if (wordIndex >= word.length) {
+        playChime('star')
+        burstConfetti({ count: 50, spread: 260 })
+        message = `You wrote "${word}"! 🎉`
+        speakText(`You wrote ${word}! ${randomPraise()}`, { enabled: sayLetter })
+        advanceTimer = setTimeout(() => newWord(), 1900)
+        return
+      }
+      message = 'Nice! Next letter…'
+      speakText(randomPraise(), { enabled: sayLetter })
+      advanceTimer = setTimeout(() => selectLetter(word[wordIndex], { speak: false }), 750)
+      return
+    }
+
+    message = `${randomPraise()} ${letterCap}${letterSmall} complete! ${'⭐'.repeat(earned)}`
+    speakText(randomPraise(), { enabled: sayLetter })
+    advanceTimer = setTimeout(() => {
+      const idx = LETTER_KEYS.indexOf(letterCap)
+      selectLetter(LETTER_KEYS[(idx + 1) % LETTER_KEYS.length])
+    }, 1300)
   }
 
-  $: persist(sayLetter, tolerance, score)
+  function restartLetter() {
+    if (advanceTimer) {
+      clearTimeout(advanceTimer)
+      advanceTimer = null
+    }
+    resetLetterState()
+    scheduleDemo()
+  }
+
+  function toggleMute() {
+    muted = setMuted(!muted)
+  }
 
   onMount(() => {
-    load()
-    didMount = true
-    newPangram()
+    const s = loadJSON(SETTINGS_KEY, {})
+    if (s && typeof s === 'object') {
+      if (typeof s.mode === 'string' && MODES.some((m) => m.id === s.mode)) mode = s.mode
+      if (typeof s.sayLetter === 'boolean') sayLetter = s.sayLetter
+      if (typeof s.tolerance === 'number') tolerance = Math.max(10, Math.min(28, s.tolerance))
+    }
+    const st = loadJSON(STARS_KEY, {})
+    if (st && typeof st === 'object') starsMap = st
+    muted = isMuted()
+    try {
+      if (speechAvailable()) window.speechSynthesis.getVoices()
+    } catch {}
+    if (mode === 'word') newWord()
+    else selectLetter('A')
   })
 
   onDestroy(() => {
-    if (finishTimer) {
-      clearTimeout(finishTimer)
-      finishTimer = null
+    stopDemos()
+    if (advanceTimer) {
+      clearTimeout(advanceTimer)
+      advanceTimer = null
     }
   })
 </script>
 
 <section class="game">
-  <header class="header">
-    <h1>Print Copybook</h1>
-    <p>Practice print letter stroke order using pangrams.</p>
+  <header class="hero">
+    {#if !artError}
+      <img
+        class="hero-art"
+        src={LETTER_ART_URL}
+        alt="Letter friends mascot"
+        on:error={() => (artError = true)}
+      />
+    {:else}
+      <div class="hero-emoji" aria-hidden="true">🦊📝🌟</div>
+    {/if}
+    <div class="hero-text">
+      <h1>Print Perfect</h1>
+      <p>Trace capitals and small letters with your rainbow pen!</p>
+    </div>
   </header>
+
+  <div class="modes" role="tablist" aria-label="Practice modes">
+    {#each MODES as m (m.id)}
+      <button
+        class="mode"
+        class:active={m.id === mode}
+        role="tab"
+        aria-selected={m.id === mode}
+        title={m.hint}
+        on:click={() => chooseMode(m.id)}
+      >
+        {m.label}
+      </button>
+    {/each}
+  </div>
 
   <section class="panel">
     <div class="controls">
-      <button class="btn" on:click={newPangram}>New pangram</button>
-      <button class="btn" on:click={nextLetterFromPangram}>Next letter</button>
-      <button class="btn" on:click={restartLetter}>Restart letter</button>
-      <button class="btn" on:click={resetScore}>Reset score</button>
-
+      <button class="btn primary" on:click={watchDemo}>👀 Watch how to draw!</button>
+      <button class="btn" on:click={restartLetter}>🔁 Restart</button>
+      {#if isWord}
+        <button class="btn" on:click={newWord}>🔄 New word</button>
+      {/if}
       <label class="check">
-        <input type="checkbox" bind:checked={sayLetter} />
-        <span>Say letter</span>
+        <input type="checkbox" bind:checked={sayLetter} on:change={saveSettings} />
+        <span>🔈 Voice</span>
       </label>
-
       <label class="control">
         <span>Difficulty</span>
-        <select bind:value={tolerance}>
+        <select bind:value={tolerance} on:change={saveSettings}>
           <option value={22}>Easy</option>
           <option value={16}>Normal</option>
           <option value={12}>Hard</option>
         </select>
       </label>
+      <button class="icon-btn" on:click={toggleMute} aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}>
+        {muted ? '🔇' : '🔊'}
+      </button>
     </div>
 
     <div class="status" aria-live="polite">
       <div class="row">
         <div class="badge">
-          <span class="label">Letter</span>
-          <span class="value">{letterCap} {letterSmall}</span>
+          <span class="label">{isWord ? 'Word' : 'Letter'}</span>
+          <span class="value">{isWord ? word : `${letterCap} ${letterSmall}`}</span>
+        </div>
+        {#if showCap}
+          <div class="badge">
+            <span class="label">Capital</span>
+            <span class="value">{Math.min(capStrokeIndex + 1, capTotal)}/{capTotal}</span>
+          </div>
+        {/if}
+        {#if showSmall}
+          <div class="badge">
+            <span class="label">Small</span>
+            <span class="value">{Math.min(smallStrokeIndex + 1, smallTotal)}/{smallTotal}</span>
+          </div>
+        {/if}
+        <div class="badge">
+          <span class="label">This letter</span>
+          <span class="value stars">{'★'.repeat(letterStars)}{'☆'.repeat(3 - letterStars)}</span>
         </div>
         <div class="badge">
-          <span class="label">Capital</span>
-          <span class="value">{Math.min(capStrokeIndex + 1, capTotal)}/{capTotal}</span>
-        </div>
-        <div class="badge">
-          <span class="label">Lowercase</span>
-          <span class="value">{Math.min(smallStrokeIndex + 1, smallTotal)}/{smallTotal}</span>
-        </div>
-        <div class="badge">
-          <span class="label">Score</span>
-          <span class="value">{score}</span>
+          <span class="label">Total</span>
+          <span class="value">⭐ {totalStars}</span>
         </div>
       </div>
       <div class="msg" class:bad={capBad || smallBad}>{message}</div>
     </div>
   </section>
 
-  <section class="copybook">
-    <div class="pangram" aria-label="pangram">
-      {#each pangram.split('') as ch, i (i)}
-        {#if i === pangramIndex}
-          <span class="hl">{ch}</span>
-        {:else}
-          <span class="ch">{ch}</span>
-        {/if}
+  {#if isWord}
+    <div class="word-chips" aria-label="word progress">
+      {#each word.split('') as ch, i (i)}
+        <span class="chip" class:done={i < wordIndex} class:current={i === wordIndex}>{ch}</span>
       {/each}
     </div>
+  {/if}
 
-    <div class="boards">
+  <div class="boards" class:single={!showCap || !showSmall} bind:this={boardsEl}>
+    {#if showCap}
       <div class="board">
-        <div class="board-title">Capital</div>
+        <div class="board-title">Capital {letterCap}</div>
         <svg
           bind:this={capSvgEl}
           class="svg"
@@ -624,28 +603,36 @@
           style="touch-action: none;"
         >
           <defs>
-            <filter id="soft2" x="-30%" y="-30%" width="160%" height="160%">
+            <filter id="softP1" x="-30%" y="-30%" width="160%" height="160%">
               <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="rgba(0,0,0,0.18)" />
             </filter>
-            <marker id="arrow2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="3" markerHeight="3" orient="auto-start-reverse">
+            <marker id="arrowP1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="3" markerHeight="3" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="rgba(34, 197, 94, 0.95)" />
             </marker>
+            <linearGradient id="rainbowP1" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ef4444" />
+              <stop offset="25%" stop-color="#f59e0b" />
+              <stop offset="50%" stop-color="#22c55e" />
+              <stop offset="75%" stop-color="#3b82f6" />
+              <stop offset="100%" stop-color="#a855f7" />
+            </linearGradient>
           </defs>
 
           <line x1="10" y1="20" x2="90" y2="20" class="guide" />
           <line x1="10" y1="50" x2="90" y2="50" class="guide mid" />
           <line x1="10" y1="90" x2="90" y2="90" class="guide" />
 
-          {#each (LETTERS[letterCap]?.strokes || []) as s, idx (idx)}
+          {#each capStrokes as s, idx (idx)}
             <path
               d={strokePath(s)}
               class="stroke"
               class:done={idx < capStrokeIndex}
               class:current={idx === capStrokeIndex}
+              class:demo={capDemoDot && idx === capDemoIdx}
             />
             <text x={s?.[0]?.[0] ?? 10} y={(s?.[0]?.[1] ?? 10) - 2} class="num">{idx + 1}</text>
             {#if idx === capStrokeIndex}
-              <circle cx={s?.[0]?.[0] ?? 0} cy={s?.[0]?.[1] ?? 0} r="3.2" class="start" filter="url(#soft2)" />
+              <circle cx={s?.[0]?.[0] ?? 0} cy={s?.[0]?.[1] ?? 0} r="3.2" class="start" filter="url(#softP1)" />
               {#if endPoint(s)}
                 <circle cx={endPoint(s).x} cy={endPoint(s).y} r="2.8" class="end" />
               {/if}
@@ -653,18 +640,28 @@
                 <circle cx={w.x} cy={w.y} r="2.4" class="wp" class:done={wi < capWaypointIndex} />
               {/each}
               {#if arrowPath(s, capLastT)}
-                <path d={arrowPath(s, capLastT)} class="arrow" marker-end="url(#arrow2)" />
+                <path d={arrowPath(s, capLastT)} class="arrow" marker-end="url(#arrowP1)" />
               {/if}
             {/if}
           {/each}
 
-          <path d={trailPath(capTrail)} class="trail" class:bad={capBad} />
-        </svg>
-        <div class="hint">Start at the dot, follow the arrow and dots.</div>
-      </div>
+          <path d={trailPath(capTrail)} class="trail" class:bad={capBad} stroke="url(#rainbowP1)" />
 
+          {#each capSparkles as sp (sp.id)}
+            <circle cx={sp.x} cy={sp.y} r={sp.size} class="sparkle" style="--sh: {sp.hue}" />
+          {/each}
+
+          {#if capDemoDot}
+            <circle cx={capDemoDot.x} cy={capDemoDot.y} r="4.6" class="demo-dot" />
+          {/if}
+        </svg>
+        <div class="hint">Start at the blue dot, follow the arrow and dots.</div>
+      </div>
+    {/if}
+
+    {#if showSmall}
       <div class="board">
-        <div class="board-title">Lowercase</div>
+        <div class="board-title">Small {letterSmall}</div>
         <svg
           bind:this={smallSvgEl}
           class="svg"
@@ -679,28 +676,36 @@
           style="touch-action: none;"
         >
           <defs>
-            <filter id="soft3" x="-30%" y="-30%" width="160%" height="160%">
+            <filter id="softP2" x="-30%" y="-30%" width="160%" height="160%">
               <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="rgba(0,0,0,0.18)" />
             </filter>
-            <marker id="arrow3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="3" markerHeight="3" orient="auto-start-reverse">
+            <marker id="arrowP2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="3" markerHeight="3" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="rgba(34, 197, 94, 0.95)" />
             </marker>
+            <linearGradient id="rainbowP2" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ef4444" />
+              <stop offset="25%" stop-color="#f59e0b" />
+              <stop offset="50%" stop-color="#22c55e" />
+              <stop offset="75%" stop-color="#3b82f6" />
+              <stop offset="100%" stop-color="#a855f7" />
+            </linearGradient>
           </defs>
 
           <line x1="10" y1="20" x2="90" y2="20" class="guide" />
           <line x1="10" y1="50" x2="90" y2="50" class="guide mid" />
           <line x1="10" y1="90" x2="90" y2="90" class="guide" />
 
-          {#each (LOWER[letterSmall]?.strokes || []) as s, idx (idx)}
+          {#each smallStrokes as s, idx (idx)}
             <path
               d={strokePath(s)}
               class="stroke"
               class:done={idx < smallStrokeIndex}
               class:current={idx === smallStrokeIndex}
+              class:demo={smallDemoDot && idx === smallDemoIdx}
             />
             <text x={s?.[0]?.[0] ?? 10} y={(s?.[0]?.[1] ?? 10) - 2} class="num">{idx + 1}</text>
             {#if idx === smallStrokeIndex}
-              <circle cx={s?.[0]?.[0] ?? 0} cy={s?.[0]?.[1] ?? 0} r="3.2" class="start" filter="url(#soft3)" />
+              <circle cx={s?.[0]?.[0] ?? 0} cy={s?.[0]?.[1] ?? 0} r="3.2" class="start" filter="url(#softP2)" />
               {#if endPoint(s)}
                 <circle cx={endPoint(s).x} cy={endPoint(s).y} r="2.8" class="end" />
               {/if}
@@ -708,204 +713,302 @@
                 <circle cx={w.x} cy={w.y} r="2.4" class="wp" class:done={wi < smallWaypointIndex} />
               {/each}
               {#if arrowPath(s, smallLastT)}
-                <path d={arrowPath(s, smallLastT)} class="arrow" marker-end="url(#arrow3)" />
+                <path d={arrowPath(s, smallLastT)} class="arrow" marker-end="url(#arrowP2)" />
               {/if}
             {/if}
           {/each}
 
-          <path d={trailPath(smallTrail)} class="trail" class:bad={smallBad} />
+          <path d={trailPath(smallTrail)} class="trail" class:bad={smallBad} stroke="url(#rainbowP2)" />
+
+          {#each smallSparkles as sp (sp.id)}
+            <circle cx={sp.x} cy={sp.y} r={sp.size} class="sparkle" style="--sh: {sp.hue}" />
+          {/each}
+
+          {#if smallDemoDot}
+            <circle cx={smallDemoDot.x} cy={smallDemoDot.y} r="4.6" class="demo-dot" />
+          {/if}
         </svg>
-        <div class="hint">Start at the dot, follow the arrow and dots.</div>
+        <div class="hint">Start at the blue dot, follow the arrow and dots.</div>
       </div>
-    </div>
-  </section>
+    {/if}
+  </div>
+
+  {#if !isWord}
+    <section class="picker" aria-label="pick a letter">
+      {#each LETTER_KEYS as ch (ch)}
+        <button
+          class="pkey"
+          class:active={ch === letterCap}
+          on:click={() => selectLetter(ch)}
+          aria-label={`practice letter ${ch}`}
+        >
+          <span class="pchar">{mode === 'lower' ? ch.toLowerCase() : mode === 'upper' ? ch : `${ch}${ch.toLowerCase()}`}</span>
+          <span class="pstars">
+            {#each [0, 1, 2] as si}
+              <span class="pstar" class:earned={si < (starsMap[ch] || 0)}>★</span>
+            {/each}
+          </span>
+        </button>
+      {/each}
+    </section>
+  {/if}
 </section>
 
 <style>
   .game {
     display: grid;
-    gap: 1rem;
+    gap: .9rem;
     align-items: start;
+    justify-items: center;
   }
 
-  .header {
+  .hero {
+    display: flex;
+    align-items: center;
+    gap: .9rem;
+    width: min(92vw, 640px);
+    padding: .8rem 1rem;
+    border-radius: 18px;
+    border: 1px solid #fcd34d;
+    background: linear-gradient(120deg, #fef3c7, #dbeafe 60%, #fce7f3);
+    box-shadow: 0 8px 18px rgba(0, 0, 0, .06);
+  }
+  .hero-art {
+    width: 84px;
+    height: 84px;
+    object-fit: contain;
+    flex: none;
+  }
+  .hero-emoji {
+    width: 84px;
+    height: 84px;
+    flex: none;
     display: grid;
-    gap: .35rem;
-    text-align: center;
+    place-items: center;
+    font-size: 2rem;
+    background: #ffffff;
+    border-radius: 50%;
+    border: 3px solid #fbbf24;
+  }
+  .hero-text h1 {
+    margin: 0;
+    font-size: clamp(1.5rem, 3.4vw, 2.1rem);
+    color: #1f2937;
+  }
+  .hero-text p {
+    margin: .15rem 0 0;
+    color: #4b5563;
+    font-size: .95rem;
+    font-weight: 600;
   }
 
-  .header h1 {
-    margin: 0;
-    font-size: clamp(2rem, 4vw, 3rem);
+  .modes {
+    display: flex;
+    gap: .45rem;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .mode {
+    padding: .45rem 1rem;
+    border-radius: 999px;
+    border: 2px solid #e5e7eb;
+    background: #ffffff;
+    color: #374151;
+    font-weight: 900;
+    font-size: .95rem;
+    cursor: pointer;
+    transition: transform .12s ease, border-color .15s ease, background .15s ease;
+  }
+  .mode:hover {
+    transform: translateY(-2px);
+    border-color: #c7d2fe;
+  }
+  .mode.active {
+    background: #eef2ff;
+    border-color: #6366f1;
+    color: #312e81;
   }
 
   .panel {
+    width: min(92vw, 640px);
     border: 1px solid #e5e7eb;
-    border-radius: 12px;
+    border-radius: 14px;
     background: #ffffff;
-    padding: 1rem;
+    padding: .9rem;
     display: grid;
-    gap: 1rem;
+    gap: .7rem;
   }
-
   .controls {
     display: flex;
     flex-wrap: wrap;
-    gap: .75rem;
+    gap: .5rem;
     justify-content: center;
     align-items: end;
   }
-
   .btn {
-    padding: .55rem .8rem;
-    border-radius: .6rem;
+    padding: .5rem .8rem;
+    border-radius: .7rem;
     border: 1px solid #e5e7eb;
     background: #f9fafb;
     color: #111827;
+    font-weight: 800;
     cursor: pointer;
   }
-
-  .btn:active {
-    transform: scale(0.98);
+  .btn.primary {
+    background: #dbeafe;
+    border-color: #93c5fd;
   }
-
+  .btn:active {
+    transform: scale(.97);
+  }
   .check {
     display: flex;
-    gap: .45rem;
+    gap: .4rem;
     align-items: center;
-    padding: .55rem .7rem;
-    border-radius: .6rem;
+    padding: .45rem .65rem;
+    border-radius: .7rem;
     border: 1px solid #e5e7eb;
     background: #f9fafb;
     color: #111827;
+    font-weight: 700;
+    font-size: .9rem;
+    user-select: none;
   }
-
   .control {
     display: grid;
-    gap: .25rem;
+    gap: .2rem;
     text-align: left;
   }
-
   .control span {
-    font-size: .9rem;
+    font-size: .8rem;
     color: #374151;
+    font-weight: 700;
   }
-
   select {
-    font-size: 1rem;
-    padding: .5rem .6rem;
+    font-size: .95rem;
+    padding: .4rem .55rem;
     border-radius: .6rem;
     border: 1px solid #e5e7eb;
     background: #ffffff;
     color: #111827;
+  }
+  .icon-btn {
+    padding: .4rem .65rem;
+    border-radius: .7rem;
+    border: 1px solid #e5e7eb;
+    background: #ffffff;
+    font-size: 1rem;
+    cursor: pointer;
   }
 
   .status {
     display: grid;
-    gap: .6rem;
+    gap: .55rem;
     text-align: center;
   }
-
   .row {
     display: flex;
-    gap: .65rem;
+    gap: .5rem;
     justify-content: center;
     flex-wrap: wrap;
   }
-
   .badge {
     display: grid;
-    gap: .15rem;
-    padding: .55rem .75rem;
+    gap: .1rem;
+    padding: .45rem .7rem;
     border-radius: .75rem;
     border: 1px solid #e5e7eb;
     background: #ffffff;
-    min-width: 7rem;
+    min-width: 5.2rem;
   }
-
   .badge .label {
-    font-size: .8rem;
+    font-size: .75rem;
     color: #6b7280;
+    font-weight: 700;
   }
-
   .badge .value {
-    font-size: 1.2rem;
+    font-size: 1.1rem;
     font-weight: 900;
     color: #111827;
-    letter-spacing: .08em;
+    letter-spacing: .05em;
   }
-
+  .badge .value.stars {
+    color: #f59e0b;
+  }
   .msg {
-    font-weight: 700;
+    font-weight: 800;
     color: #111827;
+    min-height: 1.4em;
   }
-
   .msg.bad {
     color: #b91c1c;
   }
 
-  .copybook {
+  .word-chips {
+    display: flex;
+    gap: .4rem;
+    justify-content: center;
+  }
+  .chip {
+    width: 2.7rem;
+    height: 3rem;
     display: grid;
-    gap: .85rem;
+    place-items: center;
+    border-radius: .75rem;
+    border: 2px solid #d1d5db;
+    background: #f9fafb;
+    font-size: 1.7rem;
+    font-weight: 900;
+    color: #111827;
+    text-transform: lowercase;
   }
-
-  .pangram {
-    padding: .85rem 1rem;
-    border-radius: 12px;
-    border: 1px solid #e5e7eb;
-    background: linear-gradient(180deg, #ffffff, #f8fafc);
-    text-align: center;
-    font-weight: 800;
-    letter-spacing: .06em;
-    line-height: 1.35;
-    user-select: none;
+  .chip.done {
+    background: #dcfce7;
+    border-color: #22c55e;
+    color: #166534;
   }
-
-  .pangram .hl {
-    display: inline-block;
-    padding: 0 .18rem;
-    margin: 0 .05rem;
-    border-radius: .35rem;
-    background: #fde68a;
-    border: 2px solid #111827;
+  .chip.current {
+    background: #fef3c7;
+    border-color: #f59e0b;
+    color: #b45309;
+    animation: wiggle 1.1s ease-in-out infinite;
   }
-
-  .pangram .ch {
-    opacity: 0.85;
-  }
-
-  .board {
-    border: 1px solid #e5e7eb;
-    border-radius: 16px;
-    background: #ffffff;
-    padding: 1rem;
-    display: grid;
-    gap: .75rem;
+  @keyframes wiggle {
+    0%, 100% { transform: rotate(0deg); }
+    25% { transform: rotate(-4deg); }
+    75% { transform: rotate(4deg); }
   }
 
   .boards {
+    width: min(92vw, 640px);
     display: grid;
     gap: .75rem;
     grid-template-columns: 1fr;
   }
-
   @media (min-width: 900px) {
-    .boards {
+    .boards:not(.single) {
+      width: min(94vw, 980px);
       grid-template-columns: 1fr 1fr;
       align-items: start;
     }
   }
-
+  .board {
+    border: 1px solid #e5e7eb;
+    border-radius: 16px;
+    background: #ffffff;
+    padding: .9rem;
+    display: grid;
+    gap: .7rem;
+  }
   .board-title {
     font-weight: 900;
     color: #111827;
-    letter-spacing: 0.08em;
+    letter-spacing: .06em;
     text-align: center;
   }
-
   .svg {
     width: 100%;
-    max-width: 520px;
+    max-width: 460px;
     aspect-ratio: 1 / 1;
     margin: 0 auto;
     border-radius: 18px;
@@ -914,97 +1017,164 @@
     overflow: hidden;
     display: block;
   }
-
   .guide {
     stroke: rgba(17, 24, 39, 0.22);
     stroke-width: 1.2;
   }
-
   .guide.mid {
     stroke-dasharray: 3 3;
   }
-
   .stroke {
     fill: none;
     stroke: rgba(17, 24, 39, 0.2);
-    stroke-width: 9;
+    stroke-width: 8;
     stroke-linecap: round;
     stroke-linejoin: round;
+    stroke-dasharray: 7 5;
   }
-
   .stroke.done {
-    stroke: rgba(34, 197, 94, 0.35);
+    stroke: rgba(34, 197, 94, 0.4);
+    stroke-dasharray: none;
   }
-
   .stroke.current {
-    stroke: rgba(37, 99, 235, 0.5);
-    stroke-width: 11;
+    stroke: rgba(37, 99, 235, 0.55);
+    stroke-width: 10;
+    animation: march 1.1s linear infinite;
   }
-
+  .stroke.demo {
+    stroke: rgba(245, 158, 11, 0.7);
+  }
+  @keyframes march {
+    to { stroke-dashoffset: -24; }
+  }
   .num {
     font-size: 7px;
     font-weight: 900;
     fill: rgba(17, 24, 39, 0.55);
     user-select: none;
   }
-
   .start {
     fill: #2563eb;
-    stroke: #111827;
-    stroke-width: 1.5;
+    stroke: #ffffff;
+    stroke-width: 1.4;
+    animation: pulse 1.2s ease-in-out infinite;
+    transform-box: fill-box;
+    transform-origin: center;
   }
-
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.35); }
+  }
   .end {
     fill: rgba(34, 197, 94, 0.25);
     stroke: rgba(34, 197, 94, 0.95);
     stroke-width: 1.8;
     pointer-events: none;
   }
-
   .arrow {
     fill: none;
     stroke: rgba(34, 197, 94, 0.95);
     stroke-width: 2.2;
-    opacity: 0.7;
+    opacity: .7;
     stroke-linecap: round;
     pointer-events: none;
   }
-
   .wp {
     fill: rgba(17, 24, 39, 0.15);
     stroke: rgba(17, 24, 39, 0.7);
     stroke-width: 1.2;
     pointer-events: none;
   }
-
   .wp.done {
     fill: rgba(34, 197, 94, 0.25);
     stroke: rgba(34, 197, 94, 0.8);
   }
-
   .trail {
     fill: none;
-    stroke: rgba(17, 24, 39, 0.85);
-    stroke-width: 4;
+    stroke-width: 4.5;
     stroke-linecap: round;
     stroke-linejoin: round;
     pointer-events: none;
   }
-
   .trail.bad {
     stroke: rgba(220, 38, 38, 0.9);
   }
-
+  .sparkle {
+    fill: hsl(var(--sh), 95%, 62%);
+    stroke: #ffffff;
+    stroke-width: .5;
+    pointer-events: none;
+    animation: spark .7s ease-out forwards;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  @keyframes spark {
+    0% { opacity: 1; transform: scale(.5); }
+    100% { opacity: 0; transform: scale(2); }
+  }
+  .demo-dot {
+    fill: #f59e0b;
+    stroke: #ffffff;
+    stroke-width: 1.6;
+    pointer-events: none;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .3));
+  }
   .hint {
     text-align: center;
     color: #374151;
-    font-weight: 600;
+    font-weight: 700;
+    font-size: .92rem;
+  }
+
+  .picker {
+    width: min(92vw, 640px);
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(3.4rem, 1fr));
+    gap: .4rem;
+  }
+  .pkey {
+    display: grid;
+    gap: .05rem;
+    justify-items: center;
+    padding: .35rem .1rem .25rem;
+    border-radius: .7rem;
+    border: 2px solid #e5e7eb;
+    background: #ffffff;
+    cursor: pointer;
+    transition: transform .1s ease, border-color .15s ease;
+  }
+  .pkey:hover {
+    transform: translateY(-2px);
+    border-color: #c7d2fe;
+  }
+  .pkey.active {
+    border-color: #6366f1;
+    background: #eef2ff;
+  }
+  .pchar {
+    font-size: 1.15rem;
+    font-weight: 900;
+    color: #111827;
+    line-height: 1.1;
+  }
+  .pstars {
+    font-size: .6rem;
+    letter-spacing: .05em;
+  }
+  .pstar {
+    color: #e5e7eb;
+  }
+  .pstar.earned {
+    color: #f59e0b;
   }
 
   @media (max-width: 480px) {
     .panel,
     .board {
-      padding: .85rem;
+      padding: .8rem;
+    }
+    .picker {
+      grid-template-columns: repeat(auto-fill, minmax(2.9rem, 1fr));
     }
   }
 </style>

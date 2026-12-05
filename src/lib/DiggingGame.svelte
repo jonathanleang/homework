@@ -1,5 +1,9 @@
 <script>
   import { onMount, onDestroy, tick } from 'svelte'
+  import { muted, toggleMuted, sfx, confettiBurst } from './gameAudio.js'
+
+  const base = import.meta.env.BASE_URL
+  const HIGH_KEY = 'arcade.dig.high'
 
   const WIDTH = 9
   const HEIGHT = 40
@@ -14,6 +18,8 @@
     Stone: 'stone',
     Cracked: 'cracked',
     Diamond: 'diamond',
+    Fossil: 'fossil',
+    Treasure: 'treasure',
     Lava: 'lava',
     Empty: 'empty'
   }
@@ -22,22 +28,35 @@
     [CELL.Stone]: '🪨',
     [CELL.Cracked]: '🪨',
     [CELL.Diamond]: '💎',
+    [CELL.Fossil]: '🦴',
+    [CELL.Treasure]: '💰',
     [CELL.Lava]: '🔥'
   }
 
-  const START_MESSAGE = 'Tap where you want to dig. Find the 💎 and dodge the 🔥!'
+  const LOOT = {
+    [CELL.Diamond]: { points: 100, name: 'diamond' },
+    [CELL.Fossil]: { points: 50, name: 'fossil' },
+    [CELL.Treasure]: { points: 250, name: 'treasure' }
+  }
+
+  const START_MESSAGE = 'Tap where you want to dig. Find all 3 💎 — dodge the 🔥!'
 
   let state = 'playing'
   let grid = []
   let revealed = []
   let playerX = 0
   let playerY = 0
-  let diamondPos = { x: 0, y: 0 }
+  let maxDepth = 0
   let hearts = MAX_HEARTS
   let steps = 0
+  let score = 0
+  let highScore = 0
+  let newBest = false
+  let found = { diamond: 0, fossil: 0, treasure: 0 }
   let message = START_MESSAGE
   let hurt = false
   let hurtTimer = null
+  let artOk = true
 
   let walkTarget = null
   let walkTimer = null
@@ -62,9 +81,25 @@
     return x >= 0 && x < WIDTH && y >= 0 && y < HEIGHT
   }
 
+  function loadHigh() {
+    try {
+      return parseInt(localStorage.getItem(HIGH_KEY), 10) || 0
+    } catch {
+      return 0
+    }
+  }
+
+  function saveHigh(v) {
+    try {
+      localStorage.setItem(HIGH_KEY, String(v))
+    } catch {
+      /* ignore */
+    }
+  }
+
   const DIRS = [[0, 1], [-1, 0], [1, 0], [0, -1]]
 
-  // Lava is the only thing you can't dig through, so check the diamond can be reached around it.
+  // Lava is the only thing you can't dig through, so check treasures can be reached around it.
   function reachable(g, sx, sy, tx, ty) {
     const seen = new Set([sy * WIDTH + sx])
     const queue = [[sx, sy]]
@@ -83,13 +118,26 @@
     return false
   }
 
+  function placeLoot(g, type, count, minY, maxY) {
+    const spots = []
+    for (let n = 0; n < count; n += 1) {
+      for (let tries = 0; tries < 60; tries += 1) {
+        const x = randInt(0, WIDTH)
+        const y = randInt(minY, maxY)
+        if (g[y][x] === CELL.Dirt || g[y][x] === CELL.Stone) {
+          g[y][x] = type
+          spots.push({ x, y })
+          break
+        }
+      }
+    }
+    return spots
+  }
+
   function generate() {
     const startX = Math.floor(WIDTH / 2)
     for (;;) {
       const g = Array.from({ length: HEIGHT }, () => Array.from({ length: WIDTH }, () => CELL.Dirt))
-      const dy = randInt(Math.floor(HEIGHT * 0.4), HEIGHT - 1)
-      const dx = randInt(0, WIDTH)
-
       for (let y = 2; y < HEIGHT; y += 1) {
         for (let x = 0; x < WIDTH; x += 1) {
           const stoneChance = 0.08 + y * 0.002
@@ -100,12 +148,17 @@
         }
       }
       g[0][startX] = CELL.Empty
-      g[dy][dx] = CELL.Diamond
 
-      if (reachable(g, startX, 0, dx, dy)) {
+      const loot = [
+        ...placeLoot(g, CELL.Fossil, 2, 6, 18),
+        ...placeLoot(g, CELL.Diamond, 2, 16, 30),
+        ...placeLoot(g, CELL.Diamond, 1, 30, HEIGHT - 1),
+        ...placeLoot(g, CELL.Treasure, 1, 32, HEIGHT - 1)
+      ]
+      if (loot.length < 6) continue
+      if (loot.every((p) => reachable(g, startX, 0, p.x, p.y))) {
         grid = g
         revealed = Array.from({ length: HEIGHT }, () => Array.from({ length: WIDTH }, () => false))
-        diamondPos = { x: dx, y: dy }
         playerX = startX
         playerY = 0
         return
@@ -120,8 +173,38 @@
     state = 'playing'
     hearts = MAX_HEARTS
     steps = 0
+    score = 0
+    maxDepth = 0
+    newBest = false
+    found = { diamond: 0, fossil: 0, treasure: 0 }
     message = START_MESSAGE
     revealAround()
+  }
+
+  // The detector points at the closest remaining diamond.
+  function distToDiamond(px, py, g) {
+    let best = Infinity
+    for (let y = 0; y < HEIGHT; y += 1) {
+      for (let x = 0; x < WIDTH; x += 1) {
+        if (g[y][x] === CELL.Diamond) {
+          best = Math.min(best, Math.abs(px - x) + Math.abs(py - y))
+        }
+      }
+    }
+    return best
+  }
+
+  // Lava radar: how close is the nearest lava (even hidden under dirt)?
+  function lavaDistance(px, py, g) {
+    let best = Infinity
+    for (let y = Math.max(0, py - 3); y <= Math.min(HEIGHT - 1, py + 3); y += 1) {
+      for (let x = Math.max(0, px - 3); x <= Math.min(WIDTH - 1, px + 3); x += 1) {
+        if (g[y][x] === CELL.Lava) {
+          best = Math.min(best, Math.abs(px - x) + Math.abs(py - y))
+        }
+      }
+    }
+    return best
   }
 
   function revealAround() {
@@ -131,13 +214,21 @@
       const ny = playerY + dy
       if (inBounds(nx, ny)) revealed[ny][nx] = true
     }
-    // The detector pings the diamond once you're very close.
-    if (distToDiamond() <= 2) revealed[diamondPos.y][diamondPos.x] = true
+    // Sensors ping any treasure you're very close to, even through dirt.
+    for (let y = Math.max(0, playerY - 2); y <= Math.min(HEIGHT - 1, playerY + 2); y += 1) {
+      for (let x = Math.max(0, playerX - 2); x <= Math.min(WIDTH - 1, playerX + 2); x += 1) {
+        if (Math.abs(x - playerX) + Math.abs(y - playerY) <= 2 && LOOT[grid[y][x]]) revealed[y][x] = true
+      }
+    }
     revealed = revealed
   }
 
-  function distToDiamond() {
-    return Math.abs(playerX - diamondPos.x) + Math.abs(playerY - diamondPos.y)
+  function burstAt(x, y, opts) {
+    if (!boardEl) return
+    const top = clamp(playerY - Math.floor(viewRows / 2), 0, HEIGHT - viewRows)
+    const row = y - top
+    if (row < 0 || row >= viewRows) return
+    confettiBurst(boardEl, { x: (x + 0.5) / WIDTH, y: (row + 0.5) / viewRows, spread: 0.32, size: 0.7, ...opts })
   }
 
   function flashHurt() {
@@ -146,7 +237,25 @@
     hurtTimer = setTimeout(() => (hurt = false), 450)
   }
 
-  // One action in a direction: dig dirt and move, chip stone, or get burnt by lava.
+  function finish(won) {
+    state = won ? 'won' : 'lost'
+    stopWalk()
+    stopHold()
+    if (score > highScore) {
+      highScore = score
+      saveHigh(highScore)
+      newBest = true
+    }
+    if (won) {
+      sfx.fanfare()
+      confettiBurst(boardEl, { count: 80, y: 0.4 })
+      confettiBurst(boardEl, { count: 40, y: 0.3, emojis: ['💎', '✨', '🦴', '💰'] })
+    } else {
+      sfx.lose()
+    }
+  }
+
+  // One action in a direction: dig dirt and move, chip stone, grab loot, or get burnt by lava.
   function step(dx, dy) {
     if (state !== 'playing') return 'end'
     const nx = playerX + dx
@@ -157,23 +266,28 @@
     if (cell === CELL.Stone) {
       grid[ny][nx] = CELL.Cracked
       grid = grid
+      sfx.crack()
+      burstAt(nx, ny, { count: 7, colors: ['#9ca3af', '#6b7280', '#d1d5db'] })
       message = 'Crack! Hit the rock again to break it.'
       return 'dug'
     }
     if (cell === CELL.Cracked) {
       grid[ny][nx] = CELL.Empty
       grid = grid
+      score += 2
+      sfx.dig()
+      burstAt(nx, ny, { count: 12, colors: ['#9ca3af', '#6b7280', '#e5e7eb'] })
       message = 'Smashed the rock! 💥'
       return 'dug'
     }
     if (cell === CELL.Lava) {
       hearts -= 1
       flashHurt()
+      sfx.hurt()
+      burstAt(nx, ny, { count: 18, colors: ['#ef4444', '#f97316', '#fbbf24'], emojis: ['🔥'] })
       if (hearts <= 0) {
-        state = 'lost'
         message = 'Too much lava! Game over.'
-        stopWalk()
-        stopHold()
+        finish(false)
       } else {
         message = `Ouch, lava! ${hearts} ${hearts === 1 ? 'life' : 'lives'} left.`
       }
@@ -183,26 +297,50 @@
     if (cell === CELL.Dirt) {
       grid[ny][nx] = CELL.Empty
       grid = grid
+      score += 1
+      sfx.dig()
+      burstAt(nx, ny, { count: 8, colors: ['#92400e', '#78350f', '#a16207'] })
     }
     playerX = nx
     playerY = ny
     steps += 1
+    maxDepth = Math.max(maxDepth, playerY)
     revealAround()
 
-    if (cell === CELL.Diamond) {
-      state = 'won'
-      message = `You found the diamond at ${playerY}m deep! 💎`
-      stopWalk()
-      stopHold()
+    if (LOOT[cell]) {
+      const loot = LOOT[cell]
+      score += loot.points
+      found = { ...found, [loot.name]: found[loot.name] + 1 }
+      grid[ny][nx] = CELL.Empty
+      grid = grid
+      const bursts = {
+        diamond: { colors: ['#60a5fa', '#93c5fd', '#e0f2fe'], emojis: ['💎', '✨'] },
+        fossil: { colors: ['#d6d3d1', '#a8a29e', '#f5f5f4'], emojis: ['🦴', '✨'] },
+        treasure: { colors: ['#facc15', '#f59e0b', '#fde047'], emojis: ['💰', '✨'] }
+      }
+      sfx.sparkle()
+      burstAt(nx, ny, { count: 26, ...bursts[loot.name] })
+      if (loot.name === 'diamond' && found.diamond >= 3) {
+        message = `All diamonds found at ${playerY}m deep! 💎`
+        finish(true)
+        return 'moved'
+      }
+      message = `You found a ${loot.name}! ${loot.name === 'diamond' ? '💎' : loot.name === 'fossil' ? '🦴' : '💰'} +${loot.points}`
     } else {
       message = detectorMessage()
     }
+
+    // Radar beeps get scarier the closer the lava is.
+    const ld = lavaDistance(playerX, playerY, grid)
+    if (ld <= 1) sfx.alarm()
+    else if (ld <= 2) sfx.beep()
     return 'moved'
   }
 
   function detectorMessage() {
-    const d = distToDiamond()
-    if (d <= 2) return 'The diamond is right here! 💎'
+    const d = distToDiamond(playerX, playerY, grid)
+    if (d === Infinity) return 'All diamonds found!'
+    if (d <= 2) return 'A diamond is right here! 💎'
     if (d <= 5) return 'Super hot! The detector is beeping like crazy.'
     if (d <= 9) return 'Warm... keep digging.'
     if (d <= 15) return 'Getting warmer.'
@@ -295,6 +433,7 @@
     if (Math.abs(dx) + Math.abs(dy) === 1) return manualMove(dx, dy)
     if (revealed[y][x] && grid[y][x] === CELL.Lava) {
       message = "That's lava! Tap a safe spot instead."
+      sfx.nope()
       return
     }
     startWalk(x, y)
@@ -411,11 +550,18 @@
   }
 
   newGame()
+  highScore = loadHigh()
 
   $: viewTop = clamp(playerY - Math.floor(viewRows / 2), 0, HEIGHT - viewRows)
   $: view = buildView(grid, revealed, playerX, playerY, viewTop, viewRows, walkTarget)
+  $: radar = (() => {
+    const d = lavaDistance(playerX, playerY, grid)
+    if (d <= 1) return 3
+    if (d <= 2) return 2
+    return 1
+  })()
   $: heat = (() => {
-    const d = Math.abs(playerX - diamondPos.x) + Math.abs(playerY - diamondPos.y)
+    const d = distToDiamond(playerX, playerY, grid)
     if (d <= 2) return 5
     if (d <= 5) return 4
     if (d <= 9) return 3
@@ -441,6 +587,13 @@
 <svelte:window on:keydown={handleKeyDown} on:resize={layout} on:pointerup={stopHold} on:blur={stopHold} />
 
 <section class="game" style="--cell: {cellSize}px; --cols: {WIDTH}">
+  <div class="art-strip">
+    <div class="art-fallback">⛏️ 💎 🦴 💰 🌋</div>
+    {#if artOk}
+      <img src="{base}art/art-digging.png" alt="" on:error={() => (artOk = false)} />
+    {/if}
+  </div>
+
   <header class="hud">
     <div class="title">
       <h1>Digging Game</h1>
@@ -450,14 +603,25 @@
       <span class="hearts" aria-label="{hearts} lives">
         {'❤️'.repeat(Math.max(0, hearts))}{'🤍'.repeat(MAX_HEARTS - Math.max(0, hearts))}
       </span>
-      <span class="depth">{playerY}m</span>
-      <span class="detector" aria-label="Diamond detector {heat} of 5">
+      <span class="depth" title="depth">{playerY}m{#if maxDepth > playerY}<small> (max {maxDepth}m)</small>{/if}</span>
+      <span class="score" title="score">⭐ {score}</span>
+      <span class="detector" title="Diamond detector {heat} of 5" aria-label="Diamond detector {heat} of 5">
         💎
         {#each [1, 2, 3, 4, 5] as i}
           <i class:on={i <= heat}></i>
         {/each}
       </span>
+      <span class="radar r{radar}" title="Lava radar" aria-label="Lava radar level {radar}">
+        🌋 <b></b>
+      </span>
+      <button class="icon-btn" on:click={toggleMuted} aria-label="toggle sound">{$muted ? '🔇' : '🔊'}</button>
       <button class="restart" on:click={newGame}>↻ New</button>
+    </div>
+    <div class="loot">
+      <span class:got={found.diamond >= 3}>💎 {found.diamond}/3</span>
+      <span>🦴 {found.fossil}/2</span>
+      <span>💰 {found.treasure}/1</span>
+      <span class="best">Best: {highScore}</span>
     </div>
   </header>
 
@@ -466,6 +630,7 @@
       <div
         class="board"
         class:hurt
+        class:danger={radar === 3 && state === 'playing'}
         bind:this={boardEl}
         role="application"
         aria-label="Dig site: tap a square to dig toward it, or swipe to dig one step"
@@ -488,8 +653,14 @@
         <div class="overlay">
           <div class="result">
             <div class="big">{state === 'won' ? '💎' : '🔥'}</div>
-            <h2>{state === 'won' ? 'You found it!' : 'Game over'}</h2>
-            <p>{state === 'won' ? `${playerY}m deep in ${steps} moves` : 'The lava got you this time.'}</p>
+            <h2>{state === 'won' ? 'You found them all!' : 'Game over'}</h2>
+            <p>
+              {state === 'won'
+                ? `${playerY}m deep in ${steps} moves`
+                : 'The lava got you this time.'}
+            </p>
+            <p class="final-score">Score: {score}{#if newBest} — 🎉 New best!{/if}</p>
+            <p>Best: {highScore} · Loot: 💎{found.diamond} 🦴{found.fossil} 💰{found.treasure}</p>
             <button class="play-again" on:click={newGame}>Play again</button>
           </div>
         </div>
@@ -509,7 +680,7 @@
   .game {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: .75rem;
+    gap: .6rem;
     justify-items: center;
     width: 100%;
     max-width: 900px;
@@ -518,6 +689,28 @@
     user-select: none;
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
+  }
+  .art-strip {
+    position: relative;
+    width: 100%;
+    height: clamp(56px, 11vh, 100px);
+    border-radius: 14px;
+    overflow: hidden;
+    background: linear-gradient(90deg, #78350f, #b45309 50%, #7f1d1d);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25);
+  }
+  .art-fallback {
+    font-size: clamp(1.6rem, 5vw, 2.4rem);
+    letter-spacing: .3em;
+  }
+  .art-strip img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
   }
   .hud {
     width: 100%;
@@ -528,7 +721,7 @@
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: .5rem 1rem;
+    gap: .4rem 1rem;
     text-align: left;
   }
   .title {
@@ -564,8 +757,14 @@
     letter-spacing: 1px;
   }
   .depth {
-    min-width: 2.5em;
     font-weight: 600;
+  }
+  .depth small {
+    font-weight: 400;
+    opacity: .7;
+  }
+  .score {
+    font-weight: 700;
   }
   .detector {
     display: inline-flex;
@@ -582,6 +781,45 @@
   .detector i.on {
     background: linear-gradient(#60a5fa, #a855f7);
   }
+  .radar {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: .9rem;
+  }
+  .radar b {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #22c55e;
+  }
+  .radar.r2 b {
+    background: #f59e0b;
+  }
+  .radar.r3 b {
+    background: #ef4444;
+    animation: radarBlink 0.5s steps(2, start) infinite;
+  }
+  @keyframes radarBlink {
+    50% { opacity: 0.2; }
+  }
+  .loot {
+    width: 100%;
+    display: flex;
+    gap: .9rem;
+    flex-wrap: wrap;
+    font-size: .95rem;
+    font-weight: 600;
+    color: #374151;
+  }
+  .loot .got {
+    color: #2563eb;
+  }
+  .loot .best {
+    margin-left: auto;
+    font-weight: 700;
+    color: #92400e;
+  }
   .restart,
   .play-again {
     padding: .45rem .85rem;
@@ -592,6 +830,15 @@
     font: inherit;
     cursor: pointer;
     touch-action: manipulation;
+  }
+  .icon-btn {
+    padding: .35rem .5rem;
+    border-radius: .6rem;
+    border: 1px solid #e5e7eb;
+    background: #ffffff;
+    cursor: pointer;
+    font-size: .95rem;
+    line-height: 1;
   }
 
   .play {
@@ -612,6 +859,7 @@
     position: relative;
   }
   .board {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(var(--cols), var(--cell));
     grid-auto-rows: var(--cell);
@@ -627,6 +875,13 @@
   .board.hurt {
     box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.7);
     animation: shake .3s;
+  }
+  .board.danger {
+    animation: dangerPulse 0.9s ease-in-out infinite;
+  }
+  @keyframes dangerPulse {
+    0%, 100% { box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25); }
+    50% { box-shadow: 0 0 18px 4px rgba(239, 68, 68, 0.65); }
   }
   @keyframes shake {
     25% { transform: translateX(-4px); }
@@ -665,10 +920,23 @@
   .cell.lava {
     background: rgba(220, 38, 38, 0.35);
     border-color: rgba(248, 113, 113, 0.7);
+    animation: lavaGlow 1s ease-in-out infinite alternate;
+  }
+  @keyframes lavaGlow {
+    to { background: rgba(220, 38, 38, 0.55); }
   }
   .cell.diamond {
     background: rgba(59, 130, 246, 0.3);
     border-color: rgba(96, 165, 250, 0.9);
+    animation: glow 1.2s ease-in-out infinite alternate;
+  }
+  .cell.fossil {
+    background: rgba(168, 162, 158, 0.3);
+    border-color: rgba(214, 211, 209, 0.8);
+  }
+  .cell.treasure {
+    background: rgba(250, 204, 21, 0.25);
+    border-color: rgba(250, 204, 21, 0.9);
     animation: glow 1.2s ease-in-out infinite alternate;
   }
   @keyframes glow {
@@ -690,6 +958,7 @@
     place-items: center;
     background: rgba(11, 18, 32, 0.75);
     border-radius: 14px;
+    z-index: 5;
   }
   .result {
     display: grid;
@@ -705,6 +974,11 @@
   }
   .result p {
     margin: 0;
+  }
+  .final-score {
+    font-weight: 800;
+    color: #fde047;
+    font-size: 1.15rem;
   }
   .big {
     font-size: 3rem;

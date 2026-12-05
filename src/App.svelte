@@ -15,579 +15,811 @@
   import WhackAMoleGame from './lib/WhackAMoleGame.svelte'
   import DiggingGame from './lib/DiggingGame.svelte'
   import TicTacToeGame from './lib/TicTacToeGame.svelte'
+  import FindStarGame from './lib/FindStarGame.svelte'
   const base = import.meta.env.BASE_URL
+
   let view = 'menu'
-  let grid = 4
-  let cells = []
-  let target = 0
-  let score = 0
-  let rounds = 0
+  let sidebarOpen = false
+
+  const homeworkItems = [
+    { view: 'math', kind: 'numbers', title: 'Adding', desc: 'Practice addition levels', art: 'art/art-math-hero.png', emoji: '➕', accent: '#3b82f6' },
+    { view: 'minus', kind: 'numbers', title: 'Minus', desc: 'Practice subtraction levels', art: 'art/art-math-hero.png', emoji: '➖', accent: '#ef4444' },
+    { view: 'multiply', kind: 'numbers', title: 'Multiply', desc: 'Practice multiplication', art: 'art/art-math-hero.png', emoji: '✖️', accent: '#10b981' },
+    { view: 'divide', kind: 'numbers', title: 'Divide', desc: 'Practice division', art: 'art/art-math-hero.png', emoji: '➗', accent: '#f59e0b' },
+    { view: 'word-missing', kind: 'letters', title: 'Missing Letter', desc: 'Pick the missing letter', art: 'art/art-letters-hero.png', emoji: '🧩', accent: '#ec4899' },
+    { view: 'abc-order', kind: 'letters', title: 'ABC Order', desc: 'Tap letters in order', art: 'art/art-letters-hero.png', emoji: '🔡', accent: '#8b5cf6' },
+    { view: 'copybook', kind: 'letters', title: 'Copybook Letters', desc: 'Trace strokes in order', art: 'art/art-letters-hero.png', emoji: '✍️', accent: '#f97316' },
+    { view: 'copybook-print', kind: 'letters', title: 'Print Copybook', desc: 'Better stroke order', art: 'art/art-letters-hero.png', emoji: '🖍️', accent: '#14b8a6' },
+  ]
+
+  const videoItems = [
+    { view: 'youtube', videoId: 'wa6Itbqw29g', title: 'Numberblocks: Shapes', desc: 'Learn shapes with Numberblocks', art: 'art/art-videos.png', emoji: '🔷', accent: '#ef4444' },
+    { view: 'youtube2', videoId: 'aP-qKaig84M', title: 'Bluey: 2 Hours', desc: 'A big Bluey marathon', art: 'art/art-videos.png', emoji: '🐶', accent: '#3b82f6' },
+    { view: 'youtube3', videoId: 'P9ptHAClC4Q', title: 'Animal Classification', desc: 'Sort the animals', art: 'art/art-videos.png', emoji: '🦁', accent: '#f59e0b' },
+    { view: 'youtube4', videoId: 'HsLvHFW7k-Y', title: 'Cloudbabies', desc: 'Float away with the Cloudbabies', art: 'art/art-videos.png', emoji: '☁️', accent: '#8b5cf6' },
+    { view: 'fishguys', videoId: 'iH9jDCB2M3M', title: 'The Fish Guys', desc: 'Splash along with the channel', art: 'art/art-videos.png', emoji: '🐠', accent: '#06b6d4' },
+  ]
+
+  const gameItems = [
+    { view: 'editbird', href: './editbird/', title: 'EditBird 2', desc: 'Play and build bird levels', art: 'editbird/index.icon.png', emoji: '🐦', accent: '#38bdf8' },
+    { view: 'find', title: 'Find the Star', desc: 'Tap the star in the grid', art: 'art/art-arcade.png', emoji: '⭐', accent: '#eab308' },
+    { view: 'wheel', title: 'Spin the Wheel', desc: 'Set numbers and spin', art: 'art/art-arcade.png', emoji: '🎡', accent: '#ec4899' },
+    { view: 'memory', title: 'Memory Cards', desc: 'Match the animals', art: 'art/art-memory.png', emoji: '🃏', accent: '#10b981' },
+    { view: 'rocket', title: 'Rocket Jump', desc: 'Fly up and avoid rocks', art: 'art/art-rocket.png', emoji: '🚀', accent: '#6366f1' },
+    { view: 'dig', title: 'Digging Game', desc: 'Find diamonds, avoid lava', art: 'art/art-digging.png', emoji: '⛏️', accent: '#d97706' },
+    { view: 'whack', title: 'Whack-a-Pest', desc: 'Smash the pests', art: 'art/art-whack.png', emoji: '🔨', accent: '#f43f5e' },
+    { view: 'tictactoe', title: 'Tic Tac Toe', desc: 'Get 3 in a row', art: 'art/art-arcade.png', emoji: '❌', accent: '#0ea5e9' },
+  ]
+
+  const sectionViews = {
+    homework: homeworkItems.map((i) => i.view),
+    videos: videoItems.map((i) => i.view),
+    games: gameItems.map((i) => i.view),
+  }
+
+  let hwFilter = 'all'
+  let hwSort = 'numbers-first'
+
+  $: homeworkCards = sortHomework(
+    homeworkItems.filter((i) => hwFilter === 'all' || i.kind === hwFilter),
+    hwSort
+  )
+  $: activeSection = sectionOf(view)
+
+  function sortHomework(list, sort) {
+    const arr = [...list]
+    if (sort === 'az') {
+      arr.sort((a, b) => a.title.localeCompare(b.title))
+    } else if (sort === 'letters-first') {
+      arr.sort((a, b) => (a.kind === 'letters' ? 0 : 1) - (b.kind === 'letters' ? 0 : 1))
+    } else {
+      arr.sort((a, b) => (a.kind === 'numbers' ? 0 : 1) - (b.kind === 'numbers' ? 0 : 1))
+    }
+    return arr
+  }
+
+  function sectionOf(v) {
+    for (const [section, views] of Object.entries(sectionViews)) {
+      if (views.includes(v)) return section
+    }
+    if (v === 'homework' || v === 'videos' || v === 'games') return v
+    return 'menu'
+  }
+
   function setView(v) {
     view = v
     try { localStorage.setItem('view', v) } catch {}
   }
-  function setup() {
-    cells = Array.from({ length: grid * grid }, (_, i) => i)
-    target = Math.floor(Math.random() * cells.length)
+
+  function go(v) {
+    setView(v)
+    sidebarOpen = false
   }
-  function loadScore() {
-    const s = localStorage.getItem('score')
-    if (s) score = parseInt(s, 10) || 0
-  }
-  function saveScore() {
-    localStorage.setItem('score', String(score))
-  }
-  function reshuffle() {
-    target = Math.floor(Math.random() * cells.length)
-  }
-  function pick(i) {
-    rounds += 1
-    if (i === target) {
-      score += 1
-      saveScore()
-      reshuffle()
-    }
-  }
+
   onMount(() => {
-    setup()
-    loadScore()
     const v = localStorage.getItem('view')
     if (v) view = v
   })
 </script>
 
-<main>
-  {#if view === 'menu'}
-    <section class="menu">
-      <div class="cards">
-        <button class="card" on:click={() => setView('find')}>
-          <img src={`${base}star.svg`} alt="" class="thumb" />
-          <h2>Find the Star</h2>
-          <p>Tap the star in the grid</p>
-        </button>
-        <button class="card" on:click={() => setView('wheel')}>
-          <div class="thumb wheel-thumb"></div>
-          <h2>Spin the Wheel</h2>
-          <p>Set numbers and spin</p>
-        </button>
-        <button class="card" on:click={() => setView('math')}>
-          <div class="thumb math-thumb">+</div>
-          <h2>Adding</h2>
-          <p>Practice addition levels</p>
-        </button>
-        <button class="card" on:click={() => setView('minus')}>
-          <div class="thumb minus-thumb">−</div>
-          <h2>Minus</h2>
-          <p>Practice subtraction levels</p>
-        </button>
-        <button class="card" on:click={() => setView('multiply')}>
-          <div class="thumb mul-thumb">×</div>
-          <h2>Multiply</h2>
-          <p>Practice multiplication</p>
-        </button>
-        <button class="card" on:click={() => setView('divide')}>
-          <div class="thumb div-thumb">÷</div>
-          <h2>Divide</h2>
-          <p>Practice division</p>
-        </button>
-        <button class="card" on:click={() => setView('word-missing')}>
-          <div class="thumb word-thumb">A</div>
-          <h2>Missing Letter</h2>
-          <p>Pick the missing letter</p>
-        </button>
-        <button class="card" on:click={() => setView('abc-order')}>
-          <div class="thumb abc-thumb">ABC</div>
-          <h2>ABC Order</h2>
-          <p>Tap letters in order</p>
-        </button>
-        <button class="card" on:click={() => setView('copybook')}>
-          <div class="thumb abc-thumb">✍️</div>
-          <h2>Copybook Letters</h2>
-          <p>Trace strokes in order</p>
-        </button>
-        <button class="card" on:click={() => setView('copybook-print')}>
-          <div class="thumb pen-thumb">✍️</div>
-          <h2>Print Copybook</h2>
-          <p>Better stroke order</p>
-        </button>
-        <button class="card" on:click={() => setView('memory')}>
-          <div class="thumb memory-thumb">🐶</div>
-          <h2>Memory Cards</h2>
-          <p>Match the animals</p>
-        </button>
-        <button class="card" on:click={() => setView('rocket')}>
-          <div class="thumb rocket-thumb">🚀</div>
-          <h2>Rocket Jump</h2>
-          <p>Fly up and avoid rocks</p>
-        </button>
-        <button class="card" on:click={() => setView('dig')}>
-          <div class="thumb dig-thumb">⛏️</div>
-          <h2>Digging Game</h2>
-          <p>Find diamonds, avoid lava</p>
-        </button>
-        <button class="card" on:click={() => setView('youtube')}>
-          <div class="thumb yt-thumb"><span class="yt-play"></span></div>
-          <h2>Video</h2>
-          <p>Numberblocks: Shapes</p>
-        </button>
-        <button class="card" on:click={() => setView('youtube2')}>
-          <div class="thumb yt-thumb"><span class="yt-play"></span></div>
-          <h2>Video</h2>
-          <p>Bluey: 2 Hours</p>
-        </button>
-        <button class="card" on:click={() => setView('youtube3')}>
-          <div class="thumb yt-thumb"><span class="yt-play"></span></div>
-          <h2>Video</h2>
-          <p>Animal Classification</p>
-        </button>
-        <button class="card" on:click={() => setView('youtube4')}>
-          <div class="thumb yt-thumb"><span class="yt-play"></span></div>
-          <h2>Video</h2>
-          <p>Cloudbabies</p>
-        </button>
-        <button class="card" on:click={() => setView('fishguys')}>
-          <div class="thumb yt-thumb"><span class="yt-play"></span></div>
-          <h2>Channel</h2>
-          <p>The Fish Guys</p>
-        </button>
-        <button class="card" on:click={() => setView('whack')}>
-          <div class="thumb memory-thumb">🔨</div>
-          <h2>Whack-a-Pest</h2>
-          <p>Smash the pests</p>
-        </button>
-        <button class="card" on:click={() => setView('tictactoe')}>
-          <div class="thumb abc-thumb">XO</div>
-          <h2>Tic Tac Toe</h2>
-          <p>Get 3 in a row</p>
-        </button>
-        <a class="card" href="./editbird/">
-          <img src={`${base}editbird/index.icon.png`} alt="" class="thumb editbird-thumb" />
-          <h2>EditBird</h2>
-          <p>Play and build bird levels</p>
-        </a>
-      </div>
-    </section>
-  {:else if view === 'find'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <header>
-      <h1>Find the Star</h1>
-      <p>Tap the star to score a point</p>
-      <div class="stats">
-        <span>Score: {score}</span>
-        <button on:click={() => { score = 0; saveScore() }}>Reset</button>
-      </div>
-    </header>
-    <section class="board" style="--size: {grid}">
-      {#each cells as i}
-        <button class="cell" on:click={() => pick(i)} aria-label="cell">
-          {#if i === target}
-            <img src={`${base}star.svg`} alt="star" />
-          {:else}
-            <img src={`${base}circle.svg`} alt="circle" />
-          {/if}
-        </button>
-      {/each}
-    </section>
-  {:else if view === 'wheel'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <header>
-      <h1>Spin the Wheel</h1>
-      <p>Enter how many numbers and spin</p>
-    </header>
-    <SpinWheel />
-  {:else if view === 'math'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <MathAddGame />
-  {:else if view === 'minus'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <MathSubGame />
-  {:else if view === 'multiply'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <MathMulGame />
-  {:else if view === 'divide'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <MathDivGame />
-  {:else if view === 'word-missing'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <WordMissingLetterGame />
-  {:else if view === 'abc-order'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <AlphabetOrderGame />
-  {:else if view === 'copybook'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <CopybookStrokeGame />
-  {:else if view === 'copybook-print'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <CopybookPrintGame />
-  {:else if view === 'memory'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <MemoryGame />
-  {:else if view === 'rocket'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <RocketGame />
-  {:else if view === 'whack'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <WhackAMoleGame />
-  {:else if view === 'youtube'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <YouTubePlayer videoId="wa6Itbqw29g" />
-  {:else if view === 'youtube2'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <YouTubePlayer videoId="aP-qKaig84M" />
-  {:else if view === 'youtube3'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <YouTubePlayer videoId="P9ptHAClC4Q" />
-  {:else if view === 'youtube4'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <YouTubePlayer videoId="HsLvHFW7k-Y" />
-  {:else if view === 'fishguys'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <YouTubePlayer videoId="iH9jDCB2M3M" />
-  {:else if view === 'dig'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <DiggingGame />
-  {:else if view === 'tictactoe'}
-    <nav class="topbar">
-      <button on:click={() => setView('menu')} aria-label="Menu">🏠</button>
-    </nav>
-    <TicTacToeGame />
+{#snippet card(item)}
+  {#if item.href}
+    <a class="card" href={item.href} style="--accent: {item.accent}">
+      <span class="card-art"><img src={base + item.art} alt="" loading="lazy" /></span>
+      <span class="card-emoji" aria-hidden="true">{item.emoji}</span>
+      <span class="card-title">{item.title}</span>
+      <span class="card-desc">{item.desc}</span>
+    </a>
+  {:else}
+    <button class="card" on:click={() => go(item.view)} style="--accent: {item.accent}">
+      {#if item.kind}
+        <span class="card-tag" class:tag-letters={item.kind === 'letters'}>{item.kind === 'numbers' ? '123' : 'ABC'}</span>
+      {/if}
+      <span class="card-art"><img src={base + item.art} alt="" loading="lazy" /></span>
+      <span class="card-emoji" aria-hidden="true">{item.emoji}</span>
+      <span class="card-title">{item.title}</span>
+      <span class="card-desc">{item.desc}</span>
+    </button>
   {/if}
-</main>
+{/snippet}
+
+{#snippet banner(title, desc, imgs, target)}
+  <div class="banner">
+    <div class="banner-imgs">
+      {#each imgs as src}
+        <img src={base + src} alt="" loading="lazy" />
+      {/each}
+    </div>
+    <div class="banner-text">
+      <h2>{title}</h2>
+      <p>{desc}</p>
+    </div>
+    {#if target}
+      <button class="banner-go" on:click={() => go(target)}>See all →</button>
+    {/if}
+  </div>
+{/snippet}
+
+<div class="shell">
+  <button class="fab" on:click={() => (sidebarOpen = true)} aria-label="Open menu">☰</button>
+  {#if sidebarOpen}
+    <button class="backdrop" on:click={() => (sidebarOpen = false)} aria-label="Close menu"></button>
+  {/if}
+
+  <aside class="sidebar" class:open={sidebarOpen} aria-label="Menu">
+    <div class="brand">
+      <span class="brand-badge" aria-hidden="true">🦉</span>
+      <div class="brand-words">
+        <span class="brand-title">Kids Homework</span>
+        <span class="brand-sub">Learn &amp; play every day!</span>
+      </div>
+      <button class="drawer-close" on:click={() => (sidebarOpen = false)} aria-label="Close menu">✕</button>
+    </div>
+
+    <nav class="side-nav">
+      <div class="side-group">
+        <div class="side-heading">Browse</div>
+        <button class="side-link" class:active={view === 'menu'} on:click={() => go('menu')}>
+          <span class="side-emoji" aria-hidden="true">🏠</span> All
+        </button>
+        <button class="side-link" class:active={activeSection === 'homework'} on:click={() => go('homework')}>
+          <span class="side-emoji" aria-hidden="true">📚</span> Homework
+        </button>
+        <button class="side-link" class:active={activeSection === 'videos'} on:click={() => go('videos')}>
+          <span class="side-emoji" aria-hidden="true">📺</span> Videos
+        </button>
+        <button class="side-link" class:active={activeSection === 'games'} on:click={() => go('games')}>
+          <span class="side-emoji" aria-hidden="true">🎮</span> Games
+        </button>
+      </div>
+
+      <div class="side-group">
+        <div class="side-heading">📚 Homework</div>
+        {#each homeworkItems as item}
+          <button class="side-link" class:active={view === item.view} on:click={() => go(item.view)}>
+            <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+          </button>
+        {/each}
+      </div>
+
+      <div class="side-group">
+        <div class="side-heading">📺 Videos</div>
+        {#each videoItems as item}
+          <button class="side-link" class:active={view === item.view} on:click={() => go(item.view)}>
+            <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+          </button>
+        {/each}
+      </div>
+
+      <div class="side-group">
+        <div class="side-heading">🎮 Games</div>
+        {#each gameItems as item}
+          {#if item.href}
+            <a class="side-link" href={item.href}>
+              <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+            </a>
+          {:else}
+            <button class="side-link" class:active={view === item.view} on:click={() => go(item.view)}>
+              <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+            </button>
+          {/if}
+        {/each}
+      </div>
+    </nav>
+  </aside>
+
+  <main class="content">
+    <div class="content-inner">
+      {#if view === 'menu'}
+        <section class="page">
+          <div class="hero">
+            <div class="hero-arts" aria-hidden="true">
+              <img src={`${base}art/art-math-hero.png`} alt="" />
+              <img src={`${base}art/art-letters-hero.png`} alt="" />
+              <img src={`${base}art/art-rocket.png`} alt="" />
+              <img src={`${base}art/art-videos.png`} alt="" />
+            </div>
+            <h1>Hi friends! 👋</h1>
+            <p>Pick homework, a video, or a game — and have fun learning!</p>
+          </div>
+
+          {@render banner('Homework', 'Numbers and letters practice', ['art/art-math-hero.png', 'art/art-letters-hero.png'], 'homework')}
+          <div class="cards">
+            {#each homeworkItems as item}
+              {@render card(item)}
+            {/each}
+          </div>
+
+          {@render banner('Videos', 'Watch and sing along', ['art/art-videos.png'], 'videos')}
+          <div class="cards">
+            {#each videoItems as item}
+              {@render card(item)}
+            {/each}
+          </div>
+
+          {@render banner('Games', 'Play time!', ['art/art-arcade.png', 'art/art-rocket.png'], 'games')}
+          <div class="cards">
+            {#each gameItems as item}
+              {@render card(item)}
+            {/each}
+          </div>
+        </section>
+      {:else if view === 'homework'}
+        <section class="page">
+          {@render banner('Homework', 'Practice numbers and letters', ['art/art-math-hero.png', 'art/art-letters-hero.png'], null)}
+          <div class="controls">
+            <div class="control-group" role="group" aria-label="Filter homework">
+              <button class="pill" class:active={hwFilter === 'all'} on:click={() => (hwFilter = 'all')}>✨ All</button>
+              <button class="pill" class:active={hwFilter === 'numbers'} on:click={() => (hwFilter = 'numbers')}>🔢 Numbers</button>
+              <button class="pill" class:active={hwFilter === 'letters'} on:click={() => (hwFilter = 'letters')}>🔤 Letters</button>
+            </div>
+            <label class="sort-label">
+              Sort
+              <select class="sort-select" bind:value={hwSort}>
+                <option value="numbers-first">Numbers first</option>
+                <option value="letters-first">Letters first</option>
+                <option value="az">A–Z</option>
+              </select>
+            </label>
+          </div>
+          <div class="cards">
+            {#each homeworkCards as item}
+              {@render card(item)}
+            {/each}
+          </div>
+        </section>
+      {:else if view === 'videos'}
+        <section class="page">
+          {@render banner('Videos', 'Watch and sing along', ['art/art-videos.png'], null)}
+          <div class="cards">
+            {#each videoItems as item}
+              {@render card(item)}
+            {/each}
+          </div>
+        </section>
+      {:else if view === 'games'}
+        <section class="page">
+          {@render banner('Games', 'Play time!', ['art/art-arcade.png', 'art/art-rocket.png'], null)}
+          <div class="cards">
+            {#each gameItems as item}
+              {@render card(item)}
+            {/each}
+          </div>
+        </section>
+      {:else}
+        <nav class="topbar">
+          <button class="back-btn" on:click={() => go(activeSection)} aria-label="Back">← Back</button>
+        </nav>
+        {#if view === 'find'}
+          <FindStarGame />
+        {:else if view === 'wheel'}
+          <header class="page-head">
+            <h1>Spin the Wheel</h1>
+            <p>Enter how many numbers and spin</p>
+          </header>
+          <SpinWheel />
+        {:else if view === 'math'}
+          <MathAddGame />
+        {:else if view === 'minus'}
+          <MathSubGame />
+        {:else if view === 'multiply'}
+          <MathMulGame />
+        {:else if view === 'divide'}
+          <MathDivGame />
+        {:else if view === 'word-missing'}
+          <WordMissingLetterGame />
+        {:else if view === 'abc-order'}
+          <AlphabetOrderGame />
+        {:else if view === 'copybook'}
+          <CopybookStrokeGame />
+        {:else if view === 'copybook-print'}
+          <CopybookPrintGame />
+        {:else if view === 'memory'}
+          <MemoryGame />
+        {:else if view === 'rocket'}
+          <RocketGame />
+        {:else if view === 'whack'}
+          <WhackAMoleGame />
+        {:else if view === 'youtube'}
+          <YouTubePlayer videoId="wa6Itbqw29g" title="Numberblocks: Shapes" onpick={(v) => go(v.view)} />
+        {:else if view === 'youtube2'}
+          <YouTubePlayer videoId="aP-qKaig84M" title="Bluey: 2 Hours" onpick={(v) => go(v.view)} />
+        {:else if view === 'youtube3'}
+          <YouTubePlayer videoId="P9ptHAClC4Q" title="Animal Classification" onpick={(v) => go(v.view)} />
+        {:else if view === 'youtube4'}
+          <YouTubePlayer videoId="HsLvHFW7k-Y" title="Cloudbabies" onpick={(v) => go(v.view)} />
+        {:else if view === 'fishguys'}
+          <YouTubePlayer videoId="iH9jDCB2M3M" title="The Fish Guys" onpick={(v) => go(v.view)} />
+        {:else if view === 'dig'}
+          <DiggingGame />
+        {:else if view === 'tictactoe'}
+          <TicTacToeGame />
+        {/if}
+      {/if}
+    </div>
+  </main>
+</div>
 
 <style>
-  main {
+  .shell {
     min-height: 100vh;
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 2rem;
+    width: 100%;
+    background:
+      radial-gradient(circle at 85% 10%, rgba(251, 207, 232, 0.5), transparent 45%),
+      radial-gradient(circle at 10% 90%, rgba(186, 230, 253, 0.55), transparent 45%),
+      linear-gradient(180deg, #f0f9ff 0%, #fdf4ff 100%);
+  }
+
+  /* ---------- Sidebar ---------- */
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 272px;
+    z-index: 60;
     display: flex;
     flex-direction: column;
-    gap: 1.5rem;
-    align-items: stretch;
-    width: 100%;
-    box-sizing: border-box;
+    background: linear-gradient(180deg, #7c3aed 0%, #6366f1 45%, #0ea5e9 100%);
+    color: #ffffff;
+    transform: translateX(-105%);
+    transition: transform 0.28s ease;
+    box-shadow: 0 0 40px rgba(49, 46, 129, 0.35);
   }
-  .topbar {
-    position: fixed;
-    top: 1rem;
-    left: 1rem;
-    z-index: 50;
+  .sidebar.open {
+    transform: translateX(0);
+  }
+  .brand {
     display: flex;
-    gap: .75rem;
-    justify-content: center;
     align-items: center;
+    gap: 0.65rem;
+    padding: 1rem 1rem 0.85rem;
+    border-bottom: 2px dashed rgba(255, 255, 255, 0.35);
   }
-  .topbar button {
-    padding: .5rem;
-    border-radius: 50%;
-    border: 1px solid #e5e7eb;
-    background: #ffffff;
-    color: #111827;
-    line-height: 1;
-    font-size: 1.5rem;
+  .brand-badge {
+    font-size: 2rem;
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 1rem;
     width: 3rem;
     height: 3rem;
     display: grid;
     place-items: center;
-    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    flex-shrink: 0;
+  }
+  .brand-words {
+    display: grid;
+    text-align: left;
+  }
+  .brand-title {
+    font-weight: 800;
+    font-size: 1.15rem;
+    line-height: 1.15;
+    text-shadow: 0 2px 4px rgba(30, 27, 75, 0.35);
+  }
+  .brand-sub {
+    font-size: 0.78rem;
+    color: rgba(255, 255, 255, 0.85);
+  }
+  .drawer-close {
+    margin-left: auto;
+    border: none;
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+    width: 2.2rem;
+    height: 2.2rem;
+    border-radius: 50%;
+    font-size: 1rem;
     cursor: pointer;
-    transition: transform 0.1s;
   }
-  .topbar button:active {
-    transform: scale(0.95);
-  }
-  header {
-    display: grid;
-    gap: .5rem;
-    text-align: center;
-  }
-  .menu {
-    display: grid;
+  .side-nav {
+    overflow-y: auto;
+    padding: 0.75rem 0.75rem 2rem;
+    display: flex;
+    flex-direction: column;
     gap: 1rem;
-    text-align: center;
-    width: 100%;
-    margin: 0 auto;
+    scrollbar-width: thin;
   }
+  .side-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+  .side-heading {
+    font-size: 0.75rem;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.75);
+    padding: 0.25rem 0.5rem;
+    text-align: left;
+  }
+  .side-link {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    width: 100%;
+    padding: 0.5rem 0.6rem;
+    border: none;
+    border-radius: 0.9rem;
+    background: transparent;
+    color: #ffffff;
+    font-size: 0.95rem;
+    font-weight: 600;
+    font-family: inherit;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.1s ease;
+  }
+  .side-link:hover {
+    background: rgba(255, 255, 255, 0.18);
+  }
+  .side-link:active {
+    transform: scale(0.98);
+  }
+  .side-link.active {
+    background: #ffffff;
+    color: #4f46e5;
+    box-shadow: 0 4px 10px rgba(30, 27, 75, 0.3);
+  }
+  .side-emoji {
+    font-size: 1.15rem;
+    width: 1.6rem;
+    text-align: center;
+    flex-shrink: 0;
+  }
+
+  /* ---------- Mobile drawer chrome ---------- */
+  .fab {
+    position: fixed;
+    top: 0.9rem;
+    left: 0.9rem;
+    z-index: 70;
+    width: 3.1rem;
+    height: 3.1rem;
+    border-radius: 1rem;
+    border: 3px solid #ffffff;
+    background: linear-gradient(135deg, #8b5cf6, #ec4899);
+    color: #ffffff;
+    font-size: 1.4rem;
+    line-height: 1;
+    cursor: pointer;
+    box-shadow: 0 6px 16px rgba(139, 92, 246, 0.45);
+    transition: transform 0.12s ease;
+  }
+  .fab:active {
+    transform: scale(0.92);
+  }
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    border: none;
+    background: rgba(15, 23, 42, 0.45);
+    cursor: pointer;
+  }
+
+  /* ---------- Content ---------- */
+  .content {
+    padding: 4.6rem 1rem 2.5rem;
+    text-align: center;
+  }
+  .content-inner {
+    max-width: 1080px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+  .page {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  @media (min-width: 960px) {
+    .sidebar {
+      transform: none;
+      box-shadow: none;
+    }
+    .fab,
+    .backdrop,
+    .drawer-close {
+      display: none;
+    }
+    .content {
+      margin-left: 272px;
+      padding: 2rem 2rem 3rem;
+    }
+  }
+
+  /* ---------- Hero ---------- */
+  .hero {
+    position: relative;
+    overflow: hidden;
+    border-radius: 1.75rem;
+    padding: 2.25rem 1.5rem 1.75rem;
+    background: linear-gradient(120deg, #fde68a 0%, #fecdd3 45%, #bfdbfe 100%);
+    border: 3px solid #ffffff;
+    box-shadow: 0 12px 30px rgba(190, 24, 93, 0.12);
+  }
+  .hero h1 {
+    margin: 0.75rem 0 0.35rem;
+    font-size: clamp(1.9rem, 4.5vw, 3rem);
+    letter-spacing: -0.02em;
+    color: #1e293b;
+  }
+  .hero p {
+    color: #475569;
+    font-weight: 600;
+  }
+  .hero-arts {
+    display: flex;
+    justify-content: center;
+    gap: 0.9rem;
+  }
+  .hero-arts img {
+    width: clamp(56px, 10vw, 92px);
+    height: clamp(56px, 10vw, 92px);
+    border-radius: 1.4rem;
+    border: 3px solid #ffffff;
+    box-shadow: 0 8px 18px rgba(30, 41, 59, 0.18);
+    transform: rotate(-4deg);
+  }
+  .hero-arts img:nth-child(2n) {
+    transform: rotate(4deg) translateY(6px);
+  }
+
+  /* ---------- Section banners ---------- */
+  .banner {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    text-align: left;
+    padding: 0.8rem 1rem;
+    border-radius: 1.4rem;
+    background: rgba(255, 255, 255, 0.85);
+    border: 3px solid #e0e7ff;
+    box-shadow: 0 6px 18px rgba(79, 70, 229, 0.1);
+  }
+  .banner-imgs {
+    display: flex;
+    flex-shrink: 0;
+  }
+  .banner-imgs img {
+    width: clamp(52px, 7vw, 72px);
+    height: clamp(52px, 7vw, 72px);
+    border-radius: 1.1rem;
+    border: 3px solid #ffffff;
+    box-shadow: 0 4px 10px rgba(30, 41, 59, 0.18);
+    margin-right: -0.7rem;
+  }
+  .banner-text {
+    flex: 1;
+    min-width: 0;
+  }
+  .banner-text h2 {
+    margin: 0;
+    font-size: clamp(1.25rem, 2.4vw, 1.6rem);
+    font-weight: 800;
+    color: #312e81;
+  }
+  .banner-text p {
+    color: #64748b;
+    font-size: 0.95rem;
+  }
+  .banner-go {
+    flex-shrink: 0;
+    border: none;
+    border-radius: 999px;
+    padding: 0.5rem 1rem;
+    font-weight: 700;
+    font-size: 0.9rem;
+    font-family: inherit;
+    color: #ffffff;
+    background: linear-gradient(135deg, #8b5cf6, #ec4899);
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(139, 92, 246, 0.35);
+    transition: transform 0.12s ease;
+  }
+  .banner-go:hover {
+    transform: translateY(-2px);
+  }
+
+  /* ---------- Homework controls ---------- */
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.9rem;
+  }
+  .control-group {
+    display: flex;
+    gap: 0.45rem;
+    background: rgba(255, 255, 255, 0.85);
+    border: 2px solid #e0e7ff;
+    border-radius: 999px;
+    padding: 0.3rem;
+  }
+  .pill {
+    border: none;
+    border-radius: 999px;
+    padding: 0.5rem 1.05rem;
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #4f46e5;
+    background: transparent;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.1s ease;
+  }
+  .pill:hover {
+    background: #eef2ff;
+  }
+  .pill.active {
+    background: linear-gradient(135deg, #6366f1, #8b5cf6);
+    color: #ffffff;
+    box-shadow: 0 4px 10px rgba(99, 102, 241, 0.4);
+  }
+  .sort-label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 700;
+    color: #4f46e5;
+    background: rgba(255, 255, 255, 0.85);
+    border: 2px solid #e0e7ff;
+    border-radius: 999px;
+    padding: 0.35rem 0.5rem 0.35rem 1rem;
+  }
+  .sort-select {
+    border: none;
+    border-radius: 999px;
+    padding: 0.45rem 0.8rem;
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: #ffffff;
+    background: linear-gradient(135deg, #0ea5e9, #14b8a6);
+    cursor: pointer;
+  }
+
+  /* ---------- Cards ---------- */
   .cards {
     display: grid;
     grid-template-columns: 1fr;
-    gap: .75rem;
-    width: 100%;
+    gap: 0.9rem;
   }
   @media (min-width: 560px) {
     .cards {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: .9rem;
     }
   }
   @media (min-width: 840px) {
     .cards {
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 1rem;
     }
   }
   @media (min-width: 1100px) {
     .cards {
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 1.1rem;
-    }
-  }
-  @media (max-width: 480px) {
-    main {
-      padding: 1rem;
     }
   }
   .card {
-    padding: .85rem;
-    border: 1px solid #e5e7eb;
-    border-radius: 12px;
-    background: #ffffff;
+    position: relative;
     display: grid;
-    gap: .5rem;
+    gap: 0.45rem;
     justify-items: center;
-    transition: transform .12s ease, border-color .2s ease, background .2s ease;
-    cursor: pointer;
+    padding: 0.9rem 0.85rem 1rem;
+    border-radius: 1.4rem;
+    border: 3px solid color-mix(in srgb, var(--accent, #6366f1) 40%, #ffffff);
+    background: #ffffff;
+    font-family: inherit;
     text-decoration: none;
     color: inherit;
-  }
-  .card h2 {
-    font-size: clamp(1rem, 1.2vw + .9rem, 1.25rem);
-  }
-  .card p {
-    font-size: clamp(.85rem, 1vw + .7rem, 1rem);
-  }
-  .card h2,
-  .card p {
-    color: #111827;
+    cursor: pointer;
+    transition: transform 0.14s ease, box-shadow 0.2s ease;
+    box-shadow: 0 4px 14px rgba(30, 41, 59, 0.08);
   }
   .card:hover {
-    transform: translateY(-2px);
-    border-color: #c7d2fe;
-    background: #f8fafc;
+    transform: translateY(-4px) rotate(-0.5deg);
+    box-shadow: 0 14px 28px color-mix(in srgb, var(--accent, #6366f1) 30%, transparent);
   }
-  .thumb { width: clamp(64px, 9vw, 96px); height: clamp(64px, 9vw, 96px); }
-  .wheel-thumb {
-    width: clamp(64px, 9vw, 96px);
-    height: clamp(64px, 9vw, 96px);
-    border-radius: 50%;
-    border: 3px solid #111827;
-    background: conic-gradient(#fde68a 0 45deg, #fca5a5 45deg 90deg, #fde68a 90deg 135deg, #fca5a5 135deg 180deg, #fde68a 180deg 225deg, #fca5a5 225deg 270deg, #fde68a 270deg 315deg, #fca5a5 315deg 360deg);
+  .card:active {
+    transform: scale(0.97);
   }
-  .yt-thumb {
-    width: clamp(64px, 9vw, 96px);
-    height: clamp(48px, 7vw, 72px);
-    border-radius: 14px;
-    background: #ff0000;
-    border: 3px solid #111827;
+  .card-art {
+    width: 100%;
     display: grid;
     place-items: center;
-    position: relative;
-    box-shadow: 0 4px 6px rgba(0,0,0,0.15) inset;
+    border-radius: 1rem;
+    padding: 0.55rem;
+    background:
+      radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--accent, #6366f1) 28%, #ffffff), color-mix(in srgb, var(--accent, #6366f1) 10%, #ffffff));
   }
-  .yt-thumb .yt-play {
-    width: 0;
-    height: 0;
-    border-top: 12px solid transparent;
-    border-bottom: 12px solid transparent;
-    border-left: 20px solid #ffffff;
-    transform: translateX(2px);
-  }
-  .math-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #bbf7d0, #93c5fd);
-    font-size: clamp(2rem, 4vw, 3rem);
-    font-weight: 900;
-    color: #111827;
-    line-height: 1;
-  }
-  .minus-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #fecaca, #fef08a);
-    font-size: clamp(2rem, 4vw, 3rem);
-    font-weight: 900;
-    color: #111827;
-    line-height: 1;
-  }
-  .mul-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #fde68a, #86efac);
-    font-size: clamp(2rem, 4vw, 3rem);
-    font-weight: 900;
-    color: #111827;
-    line-height: 1;
-  }
-  .div-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #c7d2fe, #fecaca);
-    font-size: clamp(2rem, 4vw, 3rem);
-    font-weight: 900;
-    color: #111827;
-    line-height: 1;
-  }
-  .word-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #bbf7d0, #fde68a);
-    font-size: clamp(2rem, 4vw, 3rem);
-    font-weight: 900;
-    color: #111827;
-    line-height: 1;
-  }
-  .abc-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #93c5fd, #fde68a);
-    font-size: clamp(1.4rem, 2.5vw, 2rem);
-    font-weight: 900;
-    color: #111827;
-    line-height: 1;
-    letter-spacing: 0.08em;
-  }
-  .pen-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #fbcfe8, #bfdbfe);
-    font-size: clamp(2rem, 4vw, 3rem);
-    font-weight: 900;
-    color: #111827;
-    line-height: 1;
-  }
-  .memory-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #c7d2fe, #bbf7d0);
-    font-size: clamp(2rem, 4vw, 3rem);
-    font-weight: 900;
-    color: #111827;
-    line-height: 1;
-  }
-  .dig-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #fbbf24, #78350f);
-    font-size: clamp(2rem, 4vw, 3rem);
-    font-weight: 900;
-    color: #111827;
-    line-height: 1;
-  }
-  .rocket-thumb {
-    display: grid;
-    place-items: center;
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: linear-gradient(180deg, #38bdf8, #0f172a);
-    font-size: clamp(2rem, 4vw, 3rem);
-    font-weight: 900;
-    color: white;
-    line-height: 1;
-  }
-  .editbird-thumb {
-    border-radius: 18px;
-    border: 3px solid #111827;
-    background: #77d5f7;
-    object-fit: cover;
-    image-rendering: pixelated;
-    box-sizing: border-box;
-  }
-  .stats {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: .75rem;
-  }
-  .stats button {
-    padding: .4rem .9rem;
-    border-radius: .6rem;
-    border: 1px solid #e5e7eb;
-    background: #f9fafb;
-    color: #111827;
-  }
-  .board {
-    display: grid;
-    grid-template-columns: repeat(var(--size), minmax(0, 1fr));
-    gap: 12px;
-  }
-  .cell {
-    display: grid;
-    place-items: center;
-    background: #f7f7fb;
-    border: 2px solid #e5e7eb;
-    border-radius: 12px;
-    padding: 10px;
-    transition: transform .1s ease, background .2s ease, border-color .2s ease;
-    cursor: pointer;
-  }
-  .cell:hover {
-    background: #eef2ff;
-    border-color: #c7d2fe;
-  }
-  .cell:active {
-    transform: scale(.97);
-  }
-  img {
-    width: 72px;
-    height: 72px;
+  .card-art img {
+    width: clamp(72px, 9vw, 104px);
+    height: clamp(72px, 9vw, 104px);
+    object-fit: contain;
+    border-radius: 0.9rem;
+    filter: drop-shadow(0 5px 8px rgba(30, 41, 59, 0.2));
     user-select: none;
     pointer-events: none;
+  }
+  .card-emoji {
+    position: absolute;
+    top: 0.55rem;
+    right: 0.55rem;
+    width: 2rem;
+    height: 2rem;
+    display: grid;
+    place-items: center;
+    font-size: 1.1rem;
+    background: #ffffff;
+    border: 2px solid color-mix(in srgb, var(--accent, #6366f1) 55%, #ffffff);
+    border-radius: 50%;
+    box-shadow: 0 3px 8px rgba(30, 41, 59, 0.18);
+  }
+  .card-tag {
+    position: absolute;
+    top: 0.55rem;
+    left: 0.55rem;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    color: #ffffff;
+    background: linear-gradient(135deg, #3b82f6, #06b6d4);
+  }
+  .card-tag.tag-letters {
+    background: linear-gradient(135deg, #ec4899, #f97316);
+  }
+  .card-title {
+    font-size: clamp(1rem, 1.2vw + 0.9rem, 1.2rem);
+    font-weight: 800;
+    color: #1e293b;
+  }
+  .card-desc {
+    font-size: clamp(0.85rem, 1vw + 0.7rem, 0.95rem);
+    color: #64748b;
+  }
+
+  /* ---------- Activity views ---------- */
+  .topbar {
+    display: flex;
+    justify-content: flex-start;
+  }
+  .back-btn {
+    border: 3px solid #ffffff;
+    border-radius: 999px;
+    padding: 0.5rem 1.15rem;
+    font-family: inherit;
+    font-weight: 800;
+    font-size: 0.95rem;
+    color: #ffffff;
+    background: linear-gradient(135deg, #8b5cf6, #6366f1);
+    cursor: pointer;
+    box-shadow: 0 5px 14px rgba(99, 102, 241, 0.4);
+    transition: transform 0.12s ease;
+  }
+  .back-btn:hover {
+    transform: translateY(-2px);
+  }
+  .back-btn:active {
+    transform: scale(0.95);
+  }
+  .page-head {
+    display: grid;
+    gap: 0.4rem;
+    text-align: center;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: clamp(1.7rem, 3.5vw, 2.4rem);
+    color: #312e81;
+  }
+  .page-head p {
+    color: #64748b;
   }
 </style>

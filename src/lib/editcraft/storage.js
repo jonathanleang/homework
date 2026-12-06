@@ -135,8 +135,36 @@ export function createDefaultState() {
     stats: {
       ringsCollected: 0,
       buildsCreated: 0,
+      blocksBroken: 0,
+    },
+    voxelDiffs: {
+      land: {},
+      sea: {},
+      air: {},
+      space: {},
     },
   }
+}
+
+function sanitizeVoxelDiffs(raw) {
+  const realms = ['land', 'sea', 'air', 'space']
+  const out = { land: {}, sea: {}, air: {}, space: {} }
+  if (!raw || typeof raw !== 'object') return out
+  for (const r of realms) {
+    const map = raw[r]
+    if (!map || typeof map !== 'object') continue
+    const clean = {}
+    let count = 0
+    for (const [k, v] of Object.entries(map)) {
+      if (count >= 4000) break
+      if (v === null || typeof v === 'string') {
+        clean[k] = v
+        count++
+      }
+    }
+    out[r] = clean
+  }
+  return out
 }
 
 export function loadState() {
@@ -187,7 +215,9 @@ export function loadState() {
       stats: {
         ringsCollected: Number(parsed.stats?.ringsCollected) || 0,
         buildsCreated: Number(parsed.stats?.buildsCreated) || 0,
+        blocksBroken: Number(parsed.stats?.blocksBroken) || 0,
       },
+      voxelDiffs: sanitizeVoxelDiffs(parsed.voxelDiffs),
     }
   } catch {
     return fallback

@@ -54,15 +54,61 @@ class CraftAudio {
     }
   }
 
+  _noiseBurst(duration = 0.08, gainPeak = 0.14, filterFreq = 950, delay = 0) {
+    if (!this.soundEnabled) return
+    const ctx = this._ensureCtx()
+    if (!ctx) return
+    try {
+      const sampleRate = ctx.sampleRate || 44100
+      const length = Math.max(1, Math.floor(sampleRate * duration))
+      const buffer = ctx.createBuffer(1, length, sampleRate)
+      const data = buffer.getChannelData(0)
+      for (let i = 0; i < length; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / length)
+      }
+      const src = ctx.createBufferSource()
+      src.buffer = buffer
+      const filter = ctx.createBiquadFilter()
+      filter.type = 'bandpass'
+      filter.frequency.value = filterFreq
+      filter.Q.value = 1.2
+      const gain = ctx.createGain()
+      const now = ctx.currentTime + delay
+      gain.gain.setValueAtTime(0.0001, now)
+      gain.gain.linearRampToValueAtTime(gainPeak, now + 0.008)
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration)
+      src.connect(filter)
+      filter.connect(gain)
+      gain.connect(ctx.destination)
+      src.start(now)
+      src.stop(now + duration + 0.02)
+    } catch {
+      // Ignore audio errors
+    }
+  }
+
+  playBreak() {
+    if (!this.soundEnabled) return
+    this._noiseBurst(0.095, 0.18, 820, 0)
+    this._noiseBurst(0.065, 0.12, 1450, 0.025)
+    this._tone(195, 78, 0.09, 'square', 0.11, 0)
+  }
+
+  playPlace() {
+    if (!this.soundEnabled) return
+    this._tone(175, 115, 0.075, 'triangle', 0.16, 0)
+    this._tone(360, 520, 0.055, 'sine', 0.09, 0.015)
+    this._noiseBurst(0.04, 0.07, 620, 0)
+  }
+
   play(name) {
     if (!this.soundEnabled) return
     switch (name) {
       case 'place':
-        this._tone(340, 520, 0.07, 'triangle', 0.14)
-        this._tone(680, 760, 0.05, 'sine', 0.07, 0.02)
+        this.playPlace()
         break
       case 'break':
-        this._tone(240, 110, 0.09, 'square', 0.1)
+        this.playBreak()
         break
       case 'rotate':
         this._tone(520, 660, 0.05, 'sine', 0.09)
@@ -98,3 +144,5 @@ class CraftAudio {
 }
 
 export const craftAudio = new CraftAudio()
+export const playBreak = () => craftAudio.playBreak()
+export const playPlace = () => craftAudio.playPlace()

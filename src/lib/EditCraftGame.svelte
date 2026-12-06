@@ -28,7 +28,16 @@
     unlikeCraftBuild,
     deleteCraftBuild,
   } from './editcraft/api.js'
-  import { craftAudio } from './editcraft/sfx.js'
+  import {
+    createVoxelWorld,
+    resetVoxelWorld,
+    breakVoxel,
+    placeVoxel,
+    exportDiffs,
+    applyDiffs,
+    PLACEABLE_VOXEL_TYPES,
+  } from './editcraft/voxelWorld.js'
+  import { craftAudio, playBreak, playPlace } from './editcraft/sfx.js'
 
   // ==========================================================================
   // Persisted State
@@ -101,12 +110,106 @@
   let sim = null
   let simAccum = 0
 
-  // HUD live readouts
+  // HUD live readouts & Minecraft Voxel World Tool state
   let hudSpeed = 0
   let hudAlt = 0
   let hudRings = 0
   let hudTotalRings = 0
   let allRingsBanner = false
+
+  let playTool = 'break' // 'break' | 'place' | 'drive'
+  let selectedVoxelType = 'grass'
+  let brokenCount = 0
+  const voxelWorlds = {}
+
+  function realmVoxelKey(realmId) {
+    if (realmId === 'building') return 'land'
+    return ['land', 'sea', 'air', 'space'].includes(realmId) ? realmId : 'land'
+  }
+
+  function getVoxelWorld(realmId) {
+    const rk = realmVoxelKey(realmId)
+    if (!voxelWorlds[rk]) {
+      const vw = createVoxelWorld(rk)
+      const savedDiffs = state.voxelDiffs?.[rk]
+      if (savedDiffs && Object.keys(savedDiffs).length > 0) {
+        applyDiffs(vw, savedDiffs)
+      }
+      voxelWorlds[rk] = vw
+    }
+    return voxelWorlds[rk]
+  }
+
+  function countRealmBroken(rk) {
+    const diffs = state.voxelDiffs?.[rk]
+    if (!diffs) return 0
+    let n = 0
+    for (const v of Object.values(diffs)) {
+      if (v === null) n++
+    }
+    return n
+  }
+
+  function setPlayTool(tool) {
+    playTool = tool
+    world?.setPlayTool(playTool, selectedVoxelType)
+    craftAudio.play('button')
+  }
+
+  function setPlaceVoxelType(type) {
+    selectedVoxelType = type
+    playTool = 'place'
+    world?.setPlayTool('place', selectedVoxelType)
+    craftAudio.play('button')
+  }
+
+  function handleVoxelBreak(gx, gy, gz) {
+    const rk = realmVoxelKey(activeRealm)
+    const vw = getVoxelWorld(rk)
+    const res = breakVoxel(vw, gx, gy, gz)
+    if (!res.ok) {
+      if (res.reason === 'bedrock') {
+        showToast('🪨 Bedrock is unbreakable!', 1500)
+      }
+      return res
+    }
+    playBreak()
+    brokenCount += 1
+    state.stats.blocksBroken = (state.stats.blocksBroken || 0) + 1
+    if (!state.voxelDiffs) state.voxelDiffs = { land: {}, sea: {}, air: {}, space: {} }
+    state.voxelDiffs[rk] = exportDiffs(vw)
+    persist()
+    if (res.isGold) {
+      emitStars(1, 'EditCraft Gold Ore')
+      showToast('✨ Mined Gold Ore! +1 ⭐', 1800)
+    }
+    return res
+  }
+
+  function handleVoxelPlace(gx, gy, gz, type) {
+    const rk = realmVoxelKey(activeRealm)
+    const vw = getVoxelWorld(rk)
+    const res = placeVoxel(vw, gx, gy, gz, type)
+    if (!res.ok) return res
+    playPlace()
+    if (!state.voxelDiffs) state.voxelDiffs = { land: {}, sea: {}, air: {}, space: {} }
+    state.voxelDiffs[rk] = exportDiffs(vw)
+    persist()
+    return res
+  }
+
+  function resetCurrentVoxelWorld() {
+    const rk = realmVoxelKey(activeRealm)
+    const fresh = resetVoxelWorld(rk)
+    voxelWorlds[rk] = fresh
+    if (!state.voxelDiffs) state.voxelDiffs = { land: {}, sea: {}, air: {}, space: {} }
+    state.voxelDiffs[rk] = {}
+    persist()
+    brokenCount = 0
+    world?.setVoxelWorld(fresh)
+    craftAudio.play('stamp')
+    showToast('🔄 World blocks reset!', 1800)
+  }
 
   // Controls (keyboard + multi-touch buttons)
   let keys = {
@@ -286,14 +389,18 @@
     activeRealm = REALM_INFO[realmId] ? realmId : suggestedRealm
     clearAllInputs()
     allRingsBanner = false
-    sim = createSimState(activeRealm, blocks)
+    const rk = realmVoxelKey(activeRealm)
+    const vw = getVoxelWorld(rk)
+    brokenCount = countRealmBroken(rk)
+    sim = createSimState(activeRealm, blocks, vw)
     simAccum = 0
     hudSpeed = 0
     hudAlt = Math.round(sim.y)
     hudRings = 0
     hudTotalRings = sim.rings.length
     world?.setTownBuildings(state.townBuildings)
-    world?.setMode('play', activeRealm, sim)
+    world?.setMode('play', activeRealm, sim, vw)
+    world?.setPlayTool(playTool, selectedVoxelType)
     craftAudio.play('launch')
   }
 
@@ -305,11 +412,12 @@
 
   function handleWorldFrame(dt) {
     if (mode !== 'play' || !sim) return
+    const vw = getVoxelWorld(activeRealm)
     simAccum += dt
     let steps = 0
     let ringHit = null
     while (simAccum >= DT && steps < 4) {
-      const res = stepSim(sim, combinedInput(), DT)
+      const res = stepSim(sim, combinedInput(), DT, vw)
       if (res.collectedRing) ringHit = res.collectedRing
       if (res.allRingsCleared && !allRingsBanner) {
         allRingsBanner = true
@@ -663,6 +771,8 @@
       world = new EditCraftWorld3D(canvasEl, {
         onPlaceBlock: handlePlaceBlock,
         onRemoveBlock: handleRemoveBlock,
+        onVoxelBreak: handleVoxelBreak,
+        onVoxelPlace: handleVoxelPlace,
         onFrame: handleWorldFrame,
       })
       world.setTownBuildings(state.townBuildings)
@@ -828,6 +938,61 @@
         </div>
       </div>
 
+      <!-- COMPACT MINECRAFT WORLD TOOL PILL BAR -->
+      <div class="voxel-tool-dock">
+        <div class="voxel-tool-bar" role="toolbar" aria-label="Minecraft World Tools">
+          <button
+            class="vtool-btn"
+            class:active={playTool === 'break'}
+            on:click={() => setPlayTool('break')}
+            title="Click or tap world blocks to mine and break them"
+          >
+            ⛏️ Break
+          </button>
+          <button
+            class="vtool-btn"
+            class:active={playTool === 'place'}
+            on:click={() => setPlayTool('place')}
+            title="Click or tap world faces to place voxel blocks"
+          >
+            🧱 Place
+          </button>
+          <button
+            class="vtool-btn"
+            class:active={playTool === 'drive'}
+            on:click={() => setPlayTool('drive')}
+            title="Free look and drive without editing world blocks"
+          >
+            🎮 Drive
+          </button>
+          <span class="vtool-badge" data-testid="broken-count" title="World blocks broken">
+            ⛏️ {brokenCount}
+          </span>
+          <button
+            class="vtool-btn reset-world-btn"
+            on:click={resetCurrentVoxelWorld}
+            title="Restore all broken and placed world blocks"
+          >
+            🔄 Reset World
+          </button>
+        </div>
+
+        {#if playTool === 'place'}
+          <div class="voxel-mat-bar" role="group" aria-label="World Block Materials">
+            {#each PLACEABLE_VOXEL_TYPES as mat}
+              <button
+                class="vmat-chip"
+                class:active={selectedVoxelType === mat.id}
+                on:click={() => setPlaceVoxelType(mat.id)}
+              >
+                <span class="vmat-dot" style="background: {mat.swatch}"></span>
+                {mat.label}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
+
       {#if allRingsBanner}
         <div class="clear-banner">🏆 Course Complete! You flew through every ring!</div>
       {/if}
@@ -854,7 +1019,11 @@
         </div>
 
         <div class="play-keys-hint">
-          {#if activeRealm === 'air' || activeRealm === 'space'}
+          {#if playTool === 'break'}
+            Tap block to Break · Drag to Look · {activeRealm === 'air' || activeRealm === 'space' ? 'WASD + Q/E Fly' : 'WASD Drive'}
+          {:else if playTool === 'place'}
+            Tap face to Place · Right-Click Break · {activeRealm === 'air' || activeRealm === 'space' ? 'WASD + Q/E Fly' : 'WASD Drive'}
+          {:else if activeRealm === 'air' || activeRealm === 'space'}
             WASD / Arrows · Q/E Climb/Dive · Space Boost
           {:else}
             WASD / Arrows to Drive · Space Jump/Boost
@@ -1468,9 +1637,121 @@
     background: linear-gradient(135deg, #10b981, #059669);
   }
 
+  /* ---------- Minecraft World Tool Pill Bar ---------- */
+  .voxel-tool-dock {
+    position: absolute;
+    top: 3.35rem;
+    left: 0.7rem;
+    right: 0.7rem;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
+    pointer-events: none;
+    z-index: 8;
+  }
+
+  .voxel-tool-bar {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.32rem;
+    padding: 0.28rem 0.38rem;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.8);
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    backdrop-filter: blur(6px);
+    pointer-events: auto;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.28);
+  }
+
+  .vtool-btn {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    padding: 0.24rem 0.66rem;
+    background: rgba(51, 65, 85, 0.82);
+    color: #f1f5f9;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.82rem;
+    cursor: pointer;
+    transition: transform 0.08s ease, background 0.12s ease;
+  }
+  .vtool-btn:hover {
+    background: rgba(71, 85, 105, 0.95);
+  }
+  .vtool-btn.active {
+    background: linear-gradient(135deg, #f59e0b, #ea580c);
+    border-color: #fef08a;
+    color: #ffffff;
+    box-shadow: 0 0 10px rgba(250, 204, 21, 0.55);
+  }
+  .vtool-btn.reset-world-btn {
+    background: rgba(30, 41, 59, 0.9);
+    border-color: rgba(148, 163, 184, 0.5);
+  }
+  .vtool-btn.reset-world-btn:hover {
+    background: #334155;
+    border-color: #ffffff;
+  }
+
+  .vtool-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.22rem 0.58rem;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 2px solid #38bdf8;
+    color: #bae6fd;
+    font-size: 0.8rem;
+  }
+
+  .voxel-mat-bar {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.26rem;
+    padding: 0.26rem 0.42rem;
+    border-radius: 0.85rem;
+    background: rgba(15, 23, 42, 0.84);
+    border: 2px solid rgba(255, 255, 255, 0.35);
+    backdrop-filter: blur(6px);
+    pointer-events: auto;
+  }
+
+  .vmat-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    border: 2px solid #475569;
+    border-radius: 999px;
+    padding: 0.18rem 0.52rem;
+    background: #1e293b;
+    color: #e2e8f0;
+    font-family: 'Pixelify Sans', sans-serif;
+    font-size: 0.76rem;
+    cursor: pointer;
+  }
+  .vmat-chip:hover {
+    border-color: #cbd5e1;
+  }
+  .vmat-chip.active {
+    border-color: #facc15;
+    background: #334155;
+    color: #fef08a;
+    box-shadow: 0 0 8px rgba(250, 204, 21, 0.45);
+  }
+  .vmat-dot {
+    width: 0.68rem;
+    height: 0.68rem;
+    border-radius: 0.18rem;
+    border: 1px solid rgba(255, 255, 255, 0.6);
+    display: inline-block;
+  }
+
   .clear-banner {
     position: absolute;
-    top: 3.6rem;
+    top: 6.4rem;
     left: 50%;
     transform: translateX(-50%);
     background: linear-gradient(135deg, #f59e0b, #eab308);

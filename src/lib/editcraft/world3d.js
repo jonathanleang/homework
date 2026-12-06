@@ -11,7 +11,7 @@
  * - Clean full dispose() of every texture, InstancedMesh, material, and geometry
  */
 import * as THREE from 'three'
-import { COLORS, clampColorIndex } from '../editdash/palette.js'
+import { COLORS, clampColorIndex, hexToRgb, lightenHex } from '../editdash/palette.js'
 import {
   GRID_MIN_X,
   GRID_MAX_X,
@@ -31,6 +31,13 @@ import {
   getSurfaceHeight,
 } from './voxelWorld.js'
 import { createVoxelMaterialSet } from './voxelTextures.js'
+import {
+  TEXTURE_PRESET_BY_ID,
+  resolveTextureDef,
+  createThreeBlockTexture,
+  sanitizeTextureId,
+  normalizeCustomTexture,
+} from './blockTextures.js'
 
 const BLOCK_EDGE_COLOR = 0x1e293b
 const MAX_PARTICLES = 160
@@ -76,19 +83,62 @@ function createEditChickPilot(materialCache) {
   return group
 }
 
+function makeGlassCanvasTexture(hex) {
+  const { r, g, b } = hexToRgb(hex || '#00bcd4')
+  const rim = lightenHex(hex || '#00bcd4', 0.44)
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    const canvas = document.createElement('canvas')
+    canvas.width = 16
+    canvas.height = 16
+    const ctx = canvas.getContext('2d')
+    ctx.imageSmoothingEnabled = false
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.42)`
+    ctx.fillRect(0, 0, 16, 16)
+    ctx.fillStyle = rim
+    ctx.fillRect(0, 0, 16, 1)
+    ctx.fillRect(0, 15, 16, 1)
+    ctx.fillRect(0, 0, 1, 16)
+    ctx.fillRect(15, 0, 1, 16)
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(3, 3, 2, 1)
+    ctx.fillRect(4, 4, 2, 1)
+    ctx.fillRect(5, 5, 1, 1)
+    ctx.fillRect(10, 10, 2, 1)
+    ctx.fillRect(11, 11, 2, 1)
+    const tex = new THREE.CanvasTexture(canvas)
+    tex.magFilter = THREE.NearestFilter
+    tex.minFilter = THREE.NearestFilter
+    tex.generateMipmaps = false
+    tex.wrapS = THREE.RepeatWrapping
+    tex.wrapT = THREE.RepeatWrapping
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.needsUpdate = true
+    return tex
+  }
+  return null
+}
+
 class MaterialCache {
   constructor() {
+    this.customTextures = new Map()
+    this.textures = new Map()
+    this.glassTextures = new Map()
     this.solid = new Map()
     this.glass = new Map()
     this.edges = new Map()
     this.edgeMat = new THREE.LineBasicMaterial({
       color: BLOCK_EDGE_COLOR,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.34,
     })
-    this.rimMat = new THREE.MeshLambertMaterial({ color: 0xdbeafe, flatShading: true })
-    this.tireMat = new THREE.MeshLambertMaterial({ color: 0x1e293b, flatShading: true })
-    this.bladeMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc, flatShading: true })
+
+    this.tireTex = createThreeBlockTexture(THREE, TEXTURE_PRESET_BY_ID.carbon)
+    this.rimTex = createThreeBlockTexture(THREE, TEXTURE_PRESET_BY_ID.metal_plate)
+    this.bladeTex = createThreeBlockTexture(THREE, TEXTURE_PRESET_BY_ID.space_hull)
+
+    this.rimMat = new THREE.MeshLambertMaterial({ map: this.rimTex, flatShading: true })
+    this.tireMat = new THREE.MeshLambertMaterial({ map: this.tireTex, flatShading: true })
+    this.bladeMat = new THREE.MeshLambertMaterial({ map: this.bladeTex, flatShading: true })
     this.flameOuterMat = new THREE.MeshBasicMaterial({
       color: 0xff7a00,
       transparent: true,
@@ -99,40 +149,105 @@ class MaterialCache {
       transparent: true,
       opacity: 0.95,
     })
+
+    // Shared sub-part geometries (disposed cleanly on teardown)
+    this.wheelRimGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.6, 10)
+    this.wheelRimGeo.rotateZ(Math.PI / 2)
+    this.wheelSpokeGeo = new THREE.BoxGeometry(0.64, 0.1, 0.44)
+    this.propBladeGeo = new THREE.BoxGeometry(0.18, 1.38, 0.08)
+    this.propCapGeo = new THREE.SphereGeometry(0.16, 8, 8)
+    this.flameOuterGeo = new THREE.ConeGeometry(0.32, 1.15, 8)
+    this.flameOuterGeo.rotateX(-Math.PI / 2)
+    this.flameOuterGeo.translate(0, 0, -0.52)
+    this.flameInnerGeo = new THREE.ConeGeometry(0.18, 0.72, 8)
+    this.flameInnerGeo.rotateX(-Math.PI / 2)
+    this.flameInnerGeo.translate(0, 0, -0.32)
   }
 
-  getSolid(colorIdx) {
-    const idx = clampColorIndex(colorIdx)
-    if (!this.solid.has(idx)) {
-      const hex = COLORS[idx] || '#42a5f5'
+  setCustomTextures(rawMapOrObj) {
+    this.customTextures.clear()
+    if (!rawMapOrObj) return
+    const entries =
+      rawMapOrObj instanceof Map
+        ? Array.from(rawMapOrObj.entries())
+        : Object.entries(rawMapOrObj)
+    for (const [k, val] of entries) {
+      if (!val) continue
+      const norm = val.rows && val.palette ? val : normalizeCustomTexture({ ...val, key: k })
+      if (norm) {
+        const cleanK = sanitizeTextureId(k || norm.key)
+        if (cleanK) this.customTextures.set(cleanK, norm)
+        if (norm.key) this.customTextures.set(norm.key, norm)
+      }
+    }
+  }
+
+  _resolvedCacheKey(texDef) {
+    if (!texDef) return 'crayon:1'
+    if (texDef.isCrayon) return `crayon:${texDef.defaultColor || 1}`
+    if (texDef.id && TEXTURE_PRESET_BY_ID[texDef.id]) return `preset:${texDef.id}`
+    return `custom:${texDef.key || texDef.id}:${(texDef.rows || [])[0] || ''}`
+  }
+
+  getSolidTexture(colorIdx, texture = '') {
+    const def = resolveTextureDef(texture, colorIdx, this.customTextures)
+    const key = this._resolvedCacheKey(def)
+    if (!this.textures.has(key)) {
+      this.textures.set(key, createThreeBlockTexture(THREE, def))
+    }
+    return this.textures.get(key)
+  }
+
+  getSolid(colorIdx, texture = '') {
+    const def = resolveTextureDef(texture, colorIdx, this.customTextures)
+    const key = this._resolvedCacheKey(def)
+    if (!this.solid.has(key)) {
+      const map = this.getSolidTexture(colorIdx, texture)
       this.solid.set(
-        idx,
+        key,
         new THREE.MeshLambertMaterial({
-          color: new THREE.Color(hex),
+          map,
           flatShading: true,
         })
       )
     }
-    return this.solid.get(idx)
+    return this.solid.get(key)
   }
 
-  getGlass(colorIdx) {
-    const idx = clampColorIndex(colorIdx)
-    if (!this.glass.has(idx)) {
-      const hex = COLORS[idx] || '#00bcd4'
+  getGlassTexture(colorIdx, texture = '') {
+    const idx = clampColorIndex(colorIdx) || 6
+    const cleanTex = sanitizeTextureId(texture)
+    const def = cleanTex ? resolveTextureDef(cleanTex, idx, this.customTextures) : null
+    const hex = (def && !def.isCrayon && def.primaryColor) || COLORS[idx] || '#00bcd4'
+    const key = `glass:${hex}`
+    if (!this.glassTextures.has(key)) {
+      this.glassTextures.set(key, makeGlassCanvasTexture(hex))
+    }
+    return this.glassTextures.get(key)
+  }
+
+  getGlass(colorIdx, texture = '') {
+    const idx = clampColorIndex(colorIdx) || 6
+    const cleanTex = sanitizeTextureId(texture)
+    const def = cleanTex ? resolveTextureDef(cleanTex, idx, this.customTextures) : null
+    const hex = (def && !def.isCrayon && def.primaryColor) || COLORS[idx] || '#00bcd4'
+    const key = `glass:${hex}`
+    if (!this.glass.has(key)) {
+      const map = this.getGlassTexture(idx, cleanTex)
       this.glass.set(
-        idx,
+        key,
         new THREE.MeshPhongMaterial({
-          color: new THREE.Color(hex),
+          map: map || undefined,
+          color: map ? 0xffffff : new THREE.Color(hex),
           transparent: true,
-          opacity: 0.56,
-          shininess: 110,
+          opacity: 0.66,
+          shininess: 115,
           specular: new THREE.Color(0xffffff),
           depthWrite: false,
         })
       )
     }
-    return this.glass.get(idx)
+    return this.glass.get(key)
   }
 
   getEdgeGeometry(shapeId) {
@@ -145,9 +260,25 @@ class MaterialCache {
   }
 
   dispose() {
+    for (const t of this.textures.values()) t?.dispose?.()
+    for (const t of this.glassTextures.values()) t?.dispose?.()
+    this.textures.clear()
+    this.glassTextures.clear()
+    this.tireTex?.dispose?.()
+    this.rimTex?.dispose?.()
+    this.bladeTex?.dispose?.()
     for (const m of this.solid.values()) m.dispose()
     for (const m of this.glass.values()) m.dispose()
     for (const g of this.edges.values()) g.dispose()
+    this.solid.clear()
+    this.glass.clear()
+    this.edges.clear()
+    this.wheelRimGeo.dispose()
+    this.wheelSpokeGeo.dispose()
+    this.propBladeGeo.dispose()
+    this.propCapGeo.dispose()
+    this.flameOuterGeo.dispose()
+    this.flameInnerGeo.dispose()
     this.edgeMat.dispose()
     this.rimMat.dispose()
     this.tireMat.dispose()
@@ -163,7 +294,11 @@ function buildBlockObject(block, matCache, includePilot = true) {
   group.position.set(block.x, block.y + 0.5, block.z)
   group.rotation.y = -(block.rot || 0) * (Math.PI / 2)
 
-  let mainMat = block.shape === 'glass' ? matCache.getGlass(block.color) : matCache.getSolid(block.color)
+  const blkTex = block.texture || ''
+  let mainMat =
+    block.shape === 'glass'
+      ? matCache.getGlass(block.color, blkTex)
+      : matCache.getSolid(block.color, blkTex)
   if (block.shape === 'wheel') {
     mainMat = matCache.tireMat
   }
@@ -182,16 +317,18 @@ function buildBlockObject(block, matCache, includePilot = true) {
 
   if (block.shape === 'wheel') {
     const wheelSpinGroup = new THREE.Group()
-    const rimGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.6, 10)
-    rimGeo.rotateZ(Math.PI / 2)
-    const rim = new THREE.Mesh(rimGeo, matCache.rimMat)
+    const hubMat = blkTex ? matCache.getSolid(block.color, blkTex) : matCache.rimMat
+    const rim = new THREE.Mesh(matCache.wheelRimGeo, hubMat)
     rim.raycast = () => {}
     wheelSpinGroup.add(rim)
 
-    const spokeGeo = new THREE.BoxGeometry(0.64, 0.1, 0.44)
-    const spokeA = new THREE.Mesh(spokeGeo, matCache.getSolid(block.color === 5 ? 4 : block.color))
+    const spokeMat = matCache.getSolid(
+      block.color === 5 && !blkTex ? 4 : block.color,
+      blkTex
+    )
+    const spokeA = new THREE.Mesh(matCache.wheelSpokeGeo, spokeMat)
     spokeA.raycast = () => {}
-    const spokeB = new THREE.Mesh(spokeGeo, matCache.getSolid(block.color === 5 ? 4 : block.color))
+    const spokeB = new THREE.Mesh(matCache.wheelSpokeGeo, spokeMat)
     spokeB.rotation.x = Math.PI / 2
     spokeB.raycast = () => {}
     wheelSpinGroup.add(spokeA, spokeB)
@@ -200,14 +337,16 @@ function buildBlockObject(block, matCache, includePilot = true) {
   } else if (block.shape === 'propeller') {
     const spinGroup = new THREE.Group()
     spinGroup.position.set(0, 0, 0.24)
-    const bladeGeo = new THREE.BoxGeometry(0.18, 1.38, 0.08)
     for (let i = 0; i < 3; i++) {
-      const blade = new THREE.Mesh(bladeGeo, matCache.bladeMat)
+      const blade = new THREE.Mesh(matCache.propBladeGeo, matCache.bladeMat)
       blade.rotation.z = (i * Math.PI) / 3
       blade.raycast = () => {}
       spinGroup.add(blade)
     }
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), matCache.getSolid(4))
+    const cap = new THREE.Mesh(
+      matCache.propCapGeo,
+      matCache.getSolid(blkTex ? block.color : 4, blkTex)
+    )
     cap.raycast = () => {}
     spinGroup.add(cap)
     group.add(spinGroup)
@@ -215,16 +354,10 @@ function buildBlockObject(block, matCache, includePilot = true) {
   } else if (block.shape === 'thruster') {
     const flameGroup = new THREE.Group()
     flameGroup.position.set(0, 0, -0.52)
-    const outerGeo = new THREE.ConeGeometry(0.32, 1.15, 8)
-    outerGeo.rotateX(-Math.PI / 2)
-    outerGeo.translate(0, 0, -0.52)
-    const outer = new THREE.Mesh(outerGeo, matCache.flameOuterMat)
+    const outer = new THREE.Mesh(matCache.flameOuterGeo, matCache.flameOuterMat)
     outer.raycast = () => {}
 
-    const innerGeo = new THREE.ConeGeometry(0.18, 0.72, 8)
-    innerGeo.rotateX(-Math.PI / 2)
-    innerGeo.translate(0, 0, -0.32)
-    const inner = new THREE.Mesh(innerGeo, matCache.flameInnerMat)
+    const inner = new THREE.Mesh(matCache.flameInnerGeo, matCache.flameInnerMat)
     inner.raycast = () => {}
 
     flameGroup.add(outer, inner)
@@ -284,6 +417,7 @@ export class EditCraftWorld3D {
     this.selectedShape = 'box'
     this.selectedColor = 1
     this.selectedRot = 0
+    this.selectedTexture = ''
     this.blocks = []
     this.townBuildings = []
 
@@ -914,14 +1048,24 @@ export class EditCraftWorld3D {
     this._rebuildTownBuildings()
   }
 
-  setTool(shape, color, rot) {
+  setCustomTextures(customTextures) {
+    this.matCache.setCustomTextures(customTextures)
+    if (this.blocks.length > 0) this._rebuildCraftMeshes(false)
+    if (this.townBuildings.length > 0) this._rebuildTownBuildings()
+    this._rebuildGhostMesh()
+  }
+
+  setTool(shape, color, rot, texture = '') {
+    const cleanTex = sanitizeTextureId(texture)
     const changed =
       this.selectedShape !== shape ||
       this.selectedColor !== color ||
-      this.selectedRot !== rot
+      this.selectedRot !== rot ||
+      this.selectedTexture !== cleanTex
     this.selectedShape = shape
     this.selectedColor = color
     this.selectedRot = rot
+    this.selectedTexture = cleanTex
     if (changed) this._rebuildGhostMesh()
   }
 
@@ -940,8 +1084,8 @@ export class EditCraftWorld3D {
     }
   }
 
-  spawnBurst(x, y, z, colorIdx = 4, count = 10) {
-    const mat = this.matCache.getSolid(colorIdx)
+  spawnBurst(x, y, z, colorIdx = 4, count = 10, texture = '') {
+    const mat = this.matCache.getSolid(colorIdx, texture)
     for (let i = 0; i < count; i++) {
       if (this.particles.length >= MAX_PARTICLES) {
         const old = this.particles.shift()
@@ -1068,12 +1212,18 @@ export class EditCraftWorld3D {
     if (this.selectedShape === 'erase') return
 
     const geo = buildShapeGeometry(THREE, this.selectedShape)
+    const isGlass = this.selectedShape === 'glass'
+    const ghostTex = isGlass
+      ? this.matCache.getGlassTexture(this.selectedColor, this.selectedTexture)
+      : this.matCache.getSolidTexture(this.selectedColor, this.selectedTexture)
     const hex = COLORS[clampColorIndex(this.selectedColor)] || '#42a5f5'
     const ghostMat = new THREE.MeshLambertMaterial({
-      color: new THREE.Color(hex),
+      map: ghostTex || undefined,
+      color: ghostTex ? 0xffffff : new THREE.Color(hex),
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.58,
       depthWrite: false,
+      flatShading: true,
     })
     const m = new THREE.Mesh(geo, ghostMat)
     m.rotation.y = -(this.selectedRot || 0) * (Math.PI / 2)
@@ -1312,7 +1462,7 @@ export class EditCraftWorld3D {
           const hits = this.raycaster.intersectObjects(this.craftHitMeshes, false)
           if (hits.length > 0) {
             const blk = hits[0].object.userData.block
-            this.spawnBurst(blk.x, blk.y + 0.5, blk.z, blk.color, 10)
+            this.spawnBurst(blk.x, blk.y + 0.5, blk.z, blk.color, 10, blk.texture)
             this.callbacks.onRemoveBlock?.(blk)
           }
           return
@@ -1321,7 +1471,7 @@ export class EditCraftWorld3D {
         const res = this._raycastBuild(e.clientX, e.clientY)
         if (!res) return
         if (res.kind === 'erase' && res.block) {
-          this.spawnBurst(res.block.x, res.block.y + 0.5, res.block.z, res.block.color, 10)
+          this.spawnBurst(res.block.x, res.block.y + 0.5, res.block.z, res.block.color, 10, res.block.texture)
           this.callbacks.onRemoveBlock?.(res.block)
         } else if (res.kind === 'place') {
           this.callbacks.onPlaceBlock?.({
@@ -1331,6 +1481,7 @@ export class EditCraftWorld3D {
             shape: this.selectedShape,
             color: this.selectedColor,
             rot: this.selectedRot,
+            texture: this.selectedTexture || '',
           })
         }
       }

@@ -1,12 +1,13 @@
 /**
  * EditCraft 3D — 14 Primitive 3D Shapes + Erase Tool, Normalization,
- * Transform Helpers, Realm Suggestion, Lazy Three.js Geometry Builders,
- * and Hotbar SVG Preview Icons.
+ * Transform Helpers, Realm Suggestion, Lazy Three.js Geometry Builders (with
+ * crisp normalized 0..1 per-unit UVs on all 14 shapes), and Hotbar SVG Icons.
  *
  * Pure JS (no top-level DOM or Three.js imports) so it runs in Node verification
  * scripts and in the browser.
  */
 import { COLORS, clampColorIndex, darkenHex, lightenHex } from '../editdash/palette.js'
+import { sanitizeTextureId } from './blockTextures.js'
 
 export const GRID_MIN_X = -7
 export const GRID_MAX_X = 7
@@ -69,6 +70,7 @@ export function normalizeRot(rot) {
 export function normalizeBlock(raw) {
   if (!raw || typeof raw !== 'object') return null
   const shape = SHAPE_IDS.has(raw.shape) ? raw.shape : 'box'
+  const texture = sanitizeTextureId(raw.texture ?? raw.t ?? '')
   return {
     x: clampCoord(raw.x, GRID_MIN_X, GRID_MAX_X),
     y: clampCoord(raw.y, GRID_MIN_Y, GRID_MAX_Y),
@@ -76,6 +78,7 @@ export function normalizeBlock(raw) {
     shape,
     color: normalizeColor(raw.color ?? SHAPE_BY_ID[shape]?.defaultColor ?? 1),
     rot: normalizeRot(raw.rot ?? 0),
+    texture,
   }
 }
 
@@ -187,29 +190,23 @@ export function suggestRealm(blocks) {
   const props = info.counts.propeller || 0
   const thrusters = info.counts.thruster || 0
 
-  // Space rockets/UFOs: thrusters with no wheels/floats/propellers (or tall thruster shuttle)
   if (thrusters > 0 && wheels === 0 && floats === 0 && props === 0) {
     if (wings === 0 || info.height >= info.length || thrusters >= wings || thrusters >= 3) {
       return 'space'
     }
   }
-  // Sea boats/subs: floats dominate over wings and wheels (even with a rear water propeller!)
   if (floats > 0 && floats >= wheels && floats > wings * 2) {
     return 'sea'
   }
-  // Air planes/copters/jets: wings or propellers dominate
   if (props > 0 || (wings > 0 && wheels === 0 && floats === 0)) {
     return 'air'
   }
-  // Sea boats with fewer floats
   if (floats > 0 && floats >= wheels) {
     return 'sea'
   }
-  // Land vehicles: wheels present
   if (wheels > 0) {
     return 'land'
   }
-  // Thrusters alone still launch into Space
   if (thrusters > 0) {
     return 'space'
   }
@@ -217,27 +214,167 @@ export function suggestRealm(blocks) {
 }
 
 // ============================================================================
-// Lazy Cached Three.js Geometry Builders
+// Lazy Cached Three.js Geometry Builders + Crisp 0..1 Per-Unit UVs
 // ============================================================================
 const geoCacheByThree = new WeakMap()
 
+/**
+ * Assigns crisp face-aligned planar UVs (`0..1` per unit, strictly `>= 0`)
+ * to custom extruded / polygonal geometries (`wedge`, `seat`, `float`).
+ */
+function applyBoxPlanarUVs(THREE, inputGeo) {
+  const geo = inputGeo.index ? inputGeo.toNonIndexed() : inputGeo
+  geo.computeVertexNormals()
+  const pos = geo.getAttribute('position')
+  const uvs = new Float32Array(pos.count * 2)
+
+  for (let i = 0; i < pos.count; i += 3) {
+    const ax = pos.getX(i), ay = pos.getY(i), az = pos.getZ(i)
+    const bx = pos.getX(i + 1), by = pos.getY(i + 1), bz = pos.getZ(i + 1)
+    const cx = pos.getX(i + 2), cy = pos.getY(i + 2), cz = pos.getZ(i + 2)
+
+    const abx = bx - ax, aby = by - ay, abz = bz - az
+    const acx = cx - ax, acy = cy - ay, acz = cz - az
+    const nx = Math.abs(aby * acz - abz * acy)
+    const ny = Math.abs(abz * acx - abx * acz)
+    const nz = Math.abs(abx * acy - aby * acx)
+
+    for (let k = 0; k < 3; k++) {
+      const idx = i + k
+      const vx = pos.getX(idx)
+      const vy = pos.getY(idx)
+      const vz = pos.getZ(idx)
+      let u = 0
+      let v = 0
+
+      if (nx >= ny && nx >= nz) {
+        // Left/Right side faces: Z horizontal, Y vertical
+        u = 0.5 - vz
+        v = vy + 0.5
+      } else if (ny > nx && ny >= nz * 1.15) {
+        // Horizontal top/bottom faces: X & Z
+        u = vx + 0.5
+        v = 0.5 - vz
+      } else {
+        // Front/Back & sloped ramp faces: X horizontal, Y vertical (keeps bricks/tiles level!)
+        u = vx + 0.5
+        v = vy + 0.5
+      }
+
+      uvs[idx * 2] = Math.max(0, Math.min(1, u))
+      uvs[idx * 2 + 1] = Math.max(0, Math.min(1, v))
+    }
+  }
+
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  return geo
+}
+
+function clampAndScaleUVs(THREE, geo, uScale = 1, vScale = 1) {
+  const uv = geo.getAttribute('uv')
+  if (!uv) return geo
+  let minU = 0
+  let minV = 0
+  for (let i = 0; i < uv.count; i++) {
+    const u = uv.getX(i)
+    const v = uv.getY(i)
+    if (u < minU) minU = u
+    if (v < minV) minV = v
+  }
+  const shiftU = minU < 0 ? -minU : 0
+  const shiftV = minV < 0 ? -minV : 0
+  for (let i = 0; i < uv.count; i++) {
+    const nu = Math.max(0, (uv.getX(i) + shiftU) * uScale)
+    const nv = Math.max(0, (uv.getY(i) + shiftV) * vScale)
+    uv.setXY(i, nu, nv)
+  }
+  uv.needsUpdate = true
+  return geo
+}
+
+function scaleBoxSideV(geo, sideVScale = 0.5) {
+  // BoxGeometry has 6 faces * 4 verts = 24 verts: [+x, -x, +y, -y, +z, -z]
+  const uv = geo.getAttribute('uv')
+  if (!uv || uv.count !== 24) return geo
+  const sideFaces = [0, 1, 4, 5]
+  for (const f of sideFaces) {
+    const base = f * 4
+    for (let k = 0; k < 4; k++) {
+      uv.setY(base + k, Math.max(0, uv.getY(base + k) * sideVScale))
+    }
+  }
+  uv.needsUpdate = true
+  return geo
+}
+
 function createWedgeGeometry(THREE) {
-  // Triangular prism ramp: full height (y = 0.5) at back (z = -0.5),
-  // sloping smoothly down to bottom front edge (z = +0.5, y = -0.5).
-  const shape = new THREE.Shape()
-  shape.moveTo(-0.5, -0.5)
-  shape.lineTo(0.5, -0.5)
-  shape.lineTo(-0.5, 0.5)
-  shape.closePath()
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: 1,
-    bevelEnabled: false,
-    steps: 1,
-  })
-  // Shape is in XY (X = Z_world, Y = Y_world), extruded along +Z (X_world).
-  // Center X and rotate so slope faces +Z.
-  geo.translate(0, 0, -0.5)
-  geo.rotateY(-Math.PI / 2)
+  // Triangular prism ramp: full height (y = 0.49) at back (z = -0.49),
+  // sloping smoothly down to bottom front edge (z = +0.49, y = -0.49).
+  const h = 0.49
+  const positions = new Float32Array([
+    // Sloped ramp face (+Y/+Z normal)
+    -h, -h,  h,   h, -h,  h,   h,  h, -h,
+    -h, -h,  h,   h,  h, -h,  -h,  h, -h,
+    // Back vertical face (-Z)
+     h, -h, -h,  -h, -h, -h,  -h,  h, -h,
+     h, -h, -h,  -h,  h, -h,   h,  h, -h,
+    // Bottom horizontal face (-Y)
+    -h, -h, -h,   h, -h, -h,   h, -h,  h,
+    -h, -h, -h,   h, -h,  h,  -h, -h,  h,
+    // Left triangular wall (-X)
+    -h, -h, -h,  -h, -h,  h,  -h,  h, -h,
+    // Right triangular wall (+X)
+     h, -h,  h,   h, -h, -h,   h,  h, -h,
+  ])
+  const uvs = new Float32Array([
+    // Sloped face (full 0..1 square so roof tiles & planks align crisply)
+    0, 0,  1, 0,  1, 1,
+    0, 0,  1, 1,  0, 1,
+    // Back face
+    0, 0,  1, 0,  1, 1,
+    0, 0,  1, 1,  0, 1,
+    // Bottom face
+    0, 0,  1, 0,  1, 1,
+    0, 0,  1, 1,  0, 1,
+    // Left triangle
+    0, 0,  1, 0,  0, 1,
+    // Right triangle
+    0, 0,  1, 0,  1, 1,
+  ])
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
+  geo.computeVertexNormals()
+  return geo
+}
+
+function createPyramidGeometry(THREE) {
+  // 4-sided hipped pyramid roof with crisp unpinched planar UVs on all 4 faces + base
+  const h = 0.49
+  const positions = new Float32Array([
+    // Front (+Z)
+    -h, -h,  h,   h, -h,  h,   0,  h,  0,
+    // Right (+X)
+     h, -h,  h,   h, -h, -h,   0,  h,  0,
+    // Back (-Z)
+     h, -h, -h,  -h, -h, -h,   0,  h,  0,
+    // Left (-X)
+    -h, -h, -h,  -h, -h,  h,   0,  h,  0,
+    // Bottom (-Y)
+    -h, -h, -h,   h, -h, -h,   h, -h,  h,
+    -h, -h, -h,   h, -h,  h,  -h, -h,  h,
+  ])
+  const uvs = new Float32Array([
+    0, 0,  1, 0,  0.5, 1,
+    0, 0,  1, 0,  0.5, 1,
+    0, 0,  1, 0,  0.5, 1,
+    0, 0,  1, 0,  0.5, 1,
+    0, 0,  1, 0,  1, 1,
+    0, 0,  1, 1,  0, 1,
+  ])
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
   geo.computeVertexNormals()
   return geo
 }
@@ -246,7 +383,7 @@ function createWingGeometry(THREE) {
   // Flat aerodynamic wing panel slightly tapered along Z
   const geo = new THREE.BoxGeometry(1.0, 0.22, 0.92)
   geo.translate(0, -0.04, 0)
-  return geo
+  return scaleBoxSideV(geo, 0.25)
 }
 
 function createFloatGeometry(THREE) {
@@ -266,8 +403,7 @@ function createFloatGeometry(THREE) {
     bevelEnabled: false,
   })
   geo.translate(0, 0, -0.48)
-  geo.computeVertexNormals()
-  return geo
+  return applyBoxPlanarUVs(THREE, geo)
 }
 
 function createSeatGeometry(THREE) {
@@ -286,19 +422,18 @@ function createSeatGeometry(THREE) {
   })
   geo.translate(0, 0, -0.42)
   geo.rotateY(-Math.PI / 2)
-  geo.computeVertexNormals()
-  return geo
+  return applyBoxPlanarUVs(THREE, geo)
 }
 
 function createThrusterGeometry(THREE) {
   // Flared rocket thruster bell oriented along -Z (nozzle faces backward)
   const geo = new THREE.CylinderGeometry(0.28, 0.46, 0.88, 12)
   geo.rotateX(Math.PI / 2)
-  return geo
+  return clampAndScaleUVs(THREE, geo, 2, 1)
 }
 
 /**
- * Returns a cached Three.js BufferGeometry (or sub-part map) for `shapeId`.
+ * Returns a cached Three.js BufferGeometry for `shapeId` with crisp normalized UVs.
  */
 export function buildShapeGeometry(THREE, shapeId) {
   if (!THREE) return null
@@ -321,28 +456,46 @@ export function buildShapeGeometry(THREE, shapeId) {
     case 'slab': {
       geo = new THREE.BoxGeometry(0.98, 0.48, 0.98)
       geo.translate(0, -0.25, 0)
+      scaleBoxSideV(geo, 0.5)
       break
     }
     case 'cylinder':
-      geo = new THREE.CylinderGeometry(0.47, 0.47, 0.98, 12)
+      geo = clampAndScaleUVs(
+        THREE,
+        new THREE.CylinderGeometry(0.47, 0.47, 0.98, 12),
+        2,
+        1
+      )
       break
     case 'sphere':
-      geo = new THREE.SphereGeometry(0.49, 14, 10)
+      geo = clampAndScaleUVs(
+        THREE,
+        new THREE.SphereGeometry(0.49, 14, 10),
+        2,
+        1
+      )
       break
     case 'cone':
-      geo = new THREE.ConeGeometry(0.48, 0.98, 12)
+      geo = clampAndScaleUVs(
+        THREE,
+        new THREE.ConeGeometry(0.48, 0.98, 12),
+        2,
+        1
+      )
       break
-    case 'pyramid': {
-      geo = new THREE.ConeGeometry(0.68, 0.98, 4)
-      geo.rotateY(Math.PI / 4)
+    case 'pyramid':
+      geo = createPyramidGeometry(THREE)
       break
-    }
     case 'glass':
       geo = new THREE.BoxGeometry(0.96, 0.96, 0.96)
       break
     case 'wheel': {
-      // Tire cylinder with axle along X axis
-      geo = new THREE.CylinderGeometry(0.47, 0.47, 0.56, 14)
+      geo = clampAndScaleUVs(
+        THREE,
+        new THREE.CylinderGeometry(0.47, 0.47, 0.56, 14),
+        2,
+        1
+      )
       geo.rotateZ(Math.PI / 2)
       break
     }
@@ -350,8 +503,12 @@ export function buildShapeGeometry(THREE, shapeId) {
       geo = createWingGeometry(THREE)
       break
     case 'propeller': {
-      // Center hub; blades are added as animated child group in world3d.js
-      geo = new THREE.CylinderGeometry(0.2, 0.24, 0.44, 10)
+      geo = clampAndScaleUVs(
+        THREE,
+        new THREE.CylinderGeometry(0.2, 0.24, 0.44, 10),
+        1,
+        1
+      )
       geo.rotateX(Math.PI / 2)
       break
     }
@@ -375,12 +532,24 @@ export function buildShapeGeometry(THREE, shapeId) {
 // ============================================================================
 // Crisp Minecraft-style Isometric Hotbar SVG Icons
 // ============================================================================
-export function buildShapeIconSvg(shapeId, colorIndex = 1) {
-  const base = COLORS[clampColorIndex(colorIndex)] || '#42a5f5'
+export function buildShapeIconSvg(shapeId, colorIndex = 1, textureDef = null) {
+  const texColor =
+    textureDef && !textureDef.isCrayon && textureDef.primaryColor
+      ? textureDef.primaryColor
+      : null
+  const base = texColor || COLORS[clampColorIndex(colorIndex)] || '#42a5f5'
+  const accent =
+    textureDef && Array.isArray(textureDef.palette) && textureDef.palette.length > 1
+      ? textureDef.palette[1]
+      : lightenHex(base, 0.22)
   const top = lightenHex(base, 0.28)
   const left = base
   const right = darkenHex(base, 0.28)
   const stroke = '#1e293b'
+  const pixelSpeck =
+    texColor
+      ? `<rect x="19" y="13" width="4" height="3" fill="${accent}" opacity="0.85"/><rect x="13" y="24" width="4" height="4" fill="${accent}" opacity="0.75"/>`
+      : ''
 
   switch (shapeId) {
     case 'box':
@@ -388,6 +557,7 @@ export function buildShapeIconSvg(shapeId, colorIndex = 1) {
         <polygon points="24,6 42,15 24,24 6,15" fill="${top}" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
         <polygon points="6,15 24,24 24,42 6,33" fill="${left}" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
         <polygon points="42,15 24,24 24,42 42,33" fill="${right}" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
+        ${pixelSpeck}
       </svg>`
     case 'wedge':
       return `<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
@@ -444,7 +614,7 @@ export function buildShapeIconSvg(shapeId, colorIndex = 1) {
     case 'wing':
       return `<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
         <polygon points="5,31 21,15 43,19 29,35" fill="${top}" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
-        <polygon points="5,31 29,35 29,40 5,36" fill="${right}" stroke="${stroke}" stroke-width="2" stroke-linejoin="round"/>
+        <polygon points="5,31 29,35 29,40 5,36" fill="${right}" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
         <line x1="16" y1="23" x2="34" y2="26" stroke="#ffffff" stroke-width="2" opacity="0.7"/>
       </svg>`
     case 'propeller':
@@ -481,6 +651,6 @@ export function buildShapeIconSvg(shapeId, colorIndex = 1) {
         <circle cx="13" cy="14" r="3" fill="#f43f5e"/>
       </svg>`
     default:
-      return buildShapeIconSvg('box', colorIndex)
+      return buildShapeIconSvg('box', colorIndex, textureDef)
   }
 }

@@ -57,8 +57,10 @@
   import { craftAudio, playBreak, playPlace } from './editcraft/sfx.js'
 
   // ==========================================================================
-  // Persisted State
+  // Props & Persisted State
   // ==========================================================================
+  export let standalone = false
+
   let state = loadState()
   craftAudio.setSoundEnabled(state.settings.sound)
 
@@ -1037,7 +1039,7 @@
   })
 </script>
 
-<section class="craft-shell" aria-label="EditCraft 3D Studio">
+<section class="craft-shell" class:standalone aria-label="EditCraft 3D Studio">
   <!-- TOP STUDIO / REALM BAR -->
   <header class="top-bar">
     <div class="realm-tabs" role="tablist" aria-label="Realms">
@@ -1782,6 +1784,18 @@
     font-family: 'Pixelify Sans', system-ui, -apple-system, sans-serif;
     user-select: none;
     text-align: left;
+  }
+
+  .craft-shell.standalone {
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    max-height: none;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   /* ---------- Top Bar ---------- */

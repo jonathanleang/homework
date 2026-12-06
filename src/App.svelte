@@ -26,9 +26,6 @@
   import { starBank, starToast } from './lib/starBank.js'
   const base = import.meta.env.BASE_URL
 
-  let view = 'menu'
-  let sidebarOpen = false
-
   const homeworkItems = [
     { view: 'math', kind: 'numbers', title: 'Adding', desc: 'Practice addition levels', art: 'art/art-math-hero.png', emoji: '➕', accent: '#3b82f6' },
     { view: 'minus', kind: 'numbers', title: 'Minus', desc: 'Practice subtraction levels', art: 'art/art-math-hero.png', emoji: '➖', accent: '#ef4444' },
@@ -71,6 +68,96 @@
     games: gameItems.map((i) => i.view),
   }
 
+  const validViews = new Set([
+    'menu',
+    'homework',
+    'videos',
+    'games',
+    'stickers',
+    ...homeworkItems.filter((i) => !i.href).map((i) => i.view),
+    ...videoItems.filter((i) => !i.href).map((i) => i.view),
+    ...gameItems.filter((i) => !i.href).map((i) => i.view),
+  ])
+
+  function normalizeView(raw) {
+    if (!raw || typeof raw !== 'string') return null
+    const cleaned = raw
+      .trim()
+      .replace(/^#+/, '')
+      .split('?')[0]
+      .replace(/^\/+|\/+$/g, '')
+      .toLowerCase()
+    return validViews.has(cleaned) ? cleaned : null
+  }
+
+  function isTruthyFlag(val) {
+    if (val == null) return false
+    const v = String(val).trim().toLowerCase()
+    return v === '1' || v === 'true'
+  }
+
+  function parseUrlState() {
+    if (typeof window === 'undefined') {
+      return { urlView: null, isFull: false }
+    }
+    const searchParams = new URLSearchParams(window.location.search)
+    const rawHash = window.location.hash.replace(/^#+/, '')
+    const qIdx = rawHash.indexOf('?')
+    const hashPath = qIdx >= 0 ? rawHash.slice(0, qIdx) : rawHash
+    const hashQuery = qIdx >= 0 ? rawHash.slice(qIdx + 1) : ''
+    const hashParams = new URLSearchParams(hashQuery)
+
+    const hashView = normalizeView(hashPath) || normalizeView(hashParams.get('view'))
+    const queryView = normalizeView(searchParams.get('view'))
+    const urlView = hashView || queryView
+
+    const isFull =
+      isTruthyFlag(searchParams.get('full')) ||
+      isTruthyFlag(searchParams.get('standalone')) ||
+      isTruthyFlag(hashParams.get('full')) ||
+      isTruthyFlag(hashParams.get('standalone'))
+
+    return { urlView, isFull }
+  }
+
+  function readStoredView() {
+    if (typeof window === 'undefined') return null
+    try {
+      return normalizeView(localStorage.getItem('view'))
+    } catch {
+      return null
+    }
+  }
+
+  function syncUrl(nextView, isFull, replace = false) {
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    params.delete('view')
+    params.delete('standalone')
+    if (isFull) {
+      params.set('full', '1')
+    } else {
+      params.delete('full')
+    }
+    const qs = params.toString()
+    const search = qs ? `?${qs}` : ''
+    const hash = nextView && nextView !== 'menu' ? `#${nextView}` : ''
+    const target = `${window.location.pathname}${search}${hash}`
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    if (target === current) return
+    if (replace) {
+      window.history.replaceState({ view: nextView, fullScreen: isFull }, '', target)
+    } else {
+      window.history.pushState({ view: nextView, fullScreen: isFull }, '', target)
+    }
+  }
+
+  const initialUrlState = parseUrlState()
+  let view = initialUrlState.urlView || readStoredView() || 'menu'
+  let fullScreen = initialUrlState.isFull
+  let returnView = 'menu'
+  let sidebarOpen = false
+
   let hwFilter = 'all'
   let hwSort = 'numbers-first'
 
@@ -79,6 +166,7 @@
     hwSort
   )
   $: activeSection = sectionOf(view)
+  $: isFullScreen = fullScreen && view !== 'menu'
 
   function sortHomework(list, sort) {
     const arr = [...list]
@@ -101,8 +189,13 @@
   }
 
   function setView(v) {
-    view = v
-    try { localStorage.setItem('view', v) } catch {}
+    const next = normalizeView(v) || 'menu'
+    if (view === 'menu' || view === 'homework' || view === 'videos' || view === 'games') {
+      returnView = view
+    }
+    view = next
+    try { localStorage.setItem('view', next) } catch {}
+    syncUrl(next, fullScreen, false)
   }
 
   function go(v) {
@@ -110,9 +203,33 @@
     sidebarOpen = false
   }
 
+  function handleLocationChange() {
+    const { urlView, isFull } = parseUrlState()
+    const nextView = urlView || 'menu'
+    if (nextView === 'menu' || nextView === 'homework' || nextView === 'videos' || nextView === 'games') {
+      returnView = nextView
+    }
+    view = nextView
+    fullScreen = isFull
+    sidebarOpen = false
+    try { localStorage.setItem('view', nextView) } catch {}
+    syncUrl(nextView, isFull, true)
+  }
+
   onMount(() => {
-    const v = localStorage.getItem('view')
-    if (v) view = v
+    const { urlView, isFull } = parseUrlState()
+    const initialView = urlView || readStoredView() || 'menu'
+    view = initialView
+    fullScreen = isFull
+    try { localStorage.setItem('view', initialView) } catch {}
+    syncUrl(initialView, isFull, true)
+
+    window.addEventListener('popstate', handleLocationChange)
+    window.addEventListener('hashchange', handleLocationChange)
+    return () => {
+      window.removeEventListener('popstate', handleLocationChange)
+      window.removeEventListener('hashchange', handleLocationChange)
+    }
   })
 </script>
 
@@ -154,13 +271,14 @@
   </div>
 {/snippet}
 
-<div class="shell">
-  <button class="fab" on:click={() => (sidebarOpen = true)} aria-label="Open menu">☰</button>
-  {#if sidebarOpen}
-    <button class="backdrop" on:click={() => (sidebarOpen = false)} aria-label="Close menu"></button>
-  {/if}
+<div class="shell" class:fullscreen={isFullScreen}>
+  {#if !isFullScreen}
+    <button class="fab" on:click={() => (sidebarOpen = true)} aria-label="Open menu">☰</button>
+    {#if sidebarOpen}
+      <button class="backdrop" on:click={() => (sidebarOpen = false)} aria-label="Close menu"></button>
+    {/if}
 
-  <aside class="sidebar" class:open={sidebarOpen} aria-label="Menu">
+    <aside class="sidebar" class:open={sidebarOpen} aria-label="Menu">
     <div class="brand">
       <span class="brand-badge" aria-hidden="true">🦉</span>
       <div class="brand-words">
@@ -230,8 +348,9 @@
           {/if}
         {/each}
       </div>
-    </nav>
-  </aside>
+      </nav>
+    </aside>
+  {/if}
 
   <main class="content">
     <div class="content-inner">
@@ -334,14 +453,16 @@
           </div>
         </section>
       {:else}
-        <nav class="topbar">
-          <button class="back-btn" on:click={() => go(activeSection)} aria-label="Back">← Back</button>
-          {#if view !== 'stickers'}
-            <button class="topbar-star-btn" on:click={() => go('stickers')} aria-label="Open Sticker Book">
-              ⭐ {$starBank.balance}
-            </button>
-          {/if}
-        </nav>
+        {#if !isFullScreen}
+          <nav class="topbar">
+            <button class="back-btn" on:click={() => go(returnView)} aria-label="Back">← Back</button>
+            {#if view !== 'stickers'}
+              <button class="topbar-star-btn" on:click={() => go('stickers')} aria-label="Open Sticker Book">
+                ⭐ {$starBank.balance}
+              </button>
+            {/if}
+          </nav>
+        {/if}
         {#if view === 'find'}
           <FindStarGame />
         {:else if view === 'editdash'}
@@ -351,7 +472,7 @@
         {:else if view === 'editclimb'}
           <EditClimbGame />
         {:else if view === 'editcraft'}
-          <EditCraftGame />
+          <EditCraftGame standalone={fullScreen} />
         {:else if view === 'clock'}
           <ClockGame />
         {:else if view === 'spell'}
@@ -604,6 +725,29 @@
       margin-left: 272px;
       padding: 2rem 2rem 3rem;
     }
+  }
+
+  .shell.fullscreen {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+  .shell.fullscreen .content {
+    margin-left: 0;
+    padding: 0;
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+  .shell.fullscreen .content-inner {
+    max-width: none;
+    width: 100%;
+    flex: 1;
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0;
+    gap: 0;
   }
 
   /* ---------- Hero ---------- */

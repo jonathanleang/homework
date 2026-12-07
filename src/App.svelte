@@ -22,6 +22,7 @@
   import EditCraftGame from './lib/EditCraftGame.svelte'
   import SpellGame from './lib/SpellGame.svelte'
   import ClockGame from './lib/ClockGame.svelte'
+  import StatsGame from './lib/StatsGame.svelte'
   import StickerBook from './lib/StickerBook.svelte'
   import { starBank, starToast } from './lib/starBank.js'
   const base = import.meta.env.BASE_URL
@@ -37,6 +38,10 @@
     { view: 'copybook', kind: 'letters', title: 'Copybook Letters', desc: 'Trace strokes in order', art: 'art/art-letters-hero.png', emoji: '✍️', accent: '#f97316' },
     { view: 'copybook-print', kind: 'letters', title: 'Print Copybook', desc: 'Better stroke order', art: 'art/art-letters-hero.png', emoji: '🖍️', accent: '#14b8a6' },
     { view: 'spell', kind: 'letters', title: 'Hear & Spell', desc: 'Listen and spell words', art: 'art/art-spell.png', emoji: '🎤', accent: '#a855f7' },
+  ]
+
+  const year2Items = [
+    { view: 'stats', kind: 'numbers', title: 'Statistics', desc: 'Tally charts, pictograms & bar graphs', art: 'art/art-math-hero.png', emoji: '📊', accent: '#0ea5e9' },
   ]
 
   const videoItems = [
@@ -63,6 +68,7 @@
   ]
 
   const sectionViews = {
+    year2: year2Items.map((i) => i.view),
     homework: homeworkItems.map((i) => i.view),
     videos: videoItems.map((i) => i.view),
     games: gameItems.map((i) => i.view),
@@ -70,10 +76,12 @@
 
   const validViews = new Set([
     'menu',
+    'year2',
     'homework',
     'videos',
     'games',
     'stickers',
+    ...year2Items.filter((i) => !i.href).map((i) => i.view),
     ...homeworkItems.filter((i) => !i.href).map((i) => i.view),
     ...videoItems.filter((i) => !i.href).map((i) => i.view),
     ...gameItems.filter((i) => !i.href).map((i) => i.view),
@@ -184,13 +192,13 @@
     for (const [section, views] of Object.entries(sectionViews)) {
       if (views.includes(v)) return section
     }
-    if (v === 'homework' || v === 'videos' || v === 'games') return v
+    if (v === 'year2' || v === 'homework' || v === 'videos' || v === 'games') return v
     return 'menu'
   }
 
   function setView(v) {
     const next = normalizeView(v) || 'menu'
-    if (view === 'menu' || view === 'homework' || view === 'videos' || view === 'games') {
+    if (view === 'menu' || view === 'year2' || view === 'homework' || view === 'videos' || view === 'games') {
       returnView = view
     }
     view = next
@@ -206,7 +214,7 @@
   function handleLocationChange() {
     const { urlView, isFull } = parseUrlState()
     const nextView = urlView || 'menu'
-    if (nextView === 'menu' || nextView === 'homework' || nextView === 'videos' || nextView === 'games') {
+    if (nextView === 'menu' || nextView === 'year2' || nextView === 'homework' || nextView === 'videos' || nextView === 'games') {
       returnView = nextView
     }
     view = nextView
@@ -302,6 +310,9 @@
         <button class="side-link" class:active={view === 'menu'} on:click={() => go('menu')}>
           <span class="side-emoji" aria-hidden="true">🏠</span> All
         </button>
+        <button class="side-link" class:active={activeSection === 'year2'} on:click={() => go('year2')}>
+          <span class="side-emoji" aria-hidden="true">🧮</span> Year 2
+        </button>
         <button class="side-link" class:active={activeSection === 'homework'} on:click={() => go('homework')}>
           <span class="side-emoji" aria-hidden="true">📚</span> Homework
         </button>
@@ -319,6 +330,15 @@
       <div class="side-group">
         <div class="side-heading">📚 Homework</div>
         {#each homeworkItems as item}
+          <button class="side-link" class:active={view === item.view} on:click={() => go(item.view)}>
+            <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+          </button>
+        {/each}
+      </div>
+
+      <div class="side-group">
+        <div class="side-heading">🧮 Year 2</div>
+        {#each year2Items as item}
           <button class="side-link" class:active={view === item.view} on:click={() => go(item.view)}>
             <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
           </button>
@@ -382,6 +402,13 @@
             <span class="sticker-banner-pill">⭐ {$starBank.balance} · Open →</span>
           </button>
 
+          {@render banner('Year 2', 'School work for Year 2 — Unit 5 Statistics', ['art/art-math-hero.png'], 'year2')}
+          <div class="cards">
+            {#each year2Items as item}
+              {@render card(item)}
+            {/each}
+          </div>
+
           {@render banner('Homework', 'Numbers and letters practice', ['art/art-math-hero.png', 'art/art-letters-hero.png'], 'homework')}
           <div class="cards">
             {#each homeworkItems as item}
@@ -399,6 +426,15 @@
           {@render banner('Games', 'Play time!', ['art/art-arcade.png', 'art/art-rocket.png'], 'games')}
           <div class="cards">
             {#each gameItems as item}
+              {@render card(item)}
+            {/each}
+          </div>
+        </section>
+      {:else if view === 'year2'}
+        <section class="page">
+          {@render banner('Year 2', 'School work for Year 2 — Unit 5 Statistics', ['art/art-math-hero.png'], null)}
+          <div class="cards">
+            {#each year2Items as item}
               {@render card(item)}
             {/each}
           </div>
@@ -475,6 +511,8 @@
           <EditCraftGame standalone={fullScreen} />
         {:else if view === 'clock'}
           <ClockGame />
+        {:else if view === 'stats'}
+          <StatsGame />
         {:else if view === 'spell'}
           <SpellGame />
         {:else if view === 'stickers'}

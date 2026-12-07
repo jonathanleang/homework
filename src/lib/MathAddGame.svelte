@@ -13,6 +13,7 @@
     gentle,
   } from './mathFeedback.js'
   import { awardStars } from './starBank.js'
+  import { recordHomeworkCorrect } from './guidedAccess.js'
 
   const base = import.meta.env.BASE_URL
   const HISTORY_KEY = 'add_history'
@@ -195,6 +196,7 @@
       msgKind = 'ok'
       mascotLine = streak > 1 ? `${message} 🔥 ${streak} in a row!` : message
       sfx.correct()
+      recordHomeworkCorrect('math')
       if (streak % 5 === 0) {
         confettiBurst(70)
         sfx.star()

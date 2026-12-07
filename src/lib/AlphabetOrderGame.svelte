@@ -20,6 +20,7 @@
     stopSpeech,
   } from './letterHelpers.js'
   import { awardStars } from './starBank.js'
+  import { recordHomeworkCorrect } from './guidedAccess.js'
 
   const SAVE_KEY = 'abc2_save'
   const BEST_KEY = 'abc2_best'
@@ -176,6 +177,7 @@
     } else {
       awardStars(1, 'ABC Order')
     }
+    recordHomeworkCorrect('abc-order')
     playChime('win')
     burstConfetti({ count: 40, spread: 250 })
     if (isBest) {
@@ -229,6 +231,7 @@
         finishSet('Set')
       } else {
         awardStars(1, 'ABC Order')
+        recordHomeworkCorrect('abc-order')
         message = 'Yes! Next one…'
         finishTimer = setTimeout(() => newQuestion(), 550)
       }

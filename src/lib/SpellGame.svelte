@@ -20,6 +20,7 @@
     stopSpeech,
   } from './letterHelpers.js'
   import { awardStars } from './starBank.js'
+  import { recordHomeworkCorrect } from './guidedAccess.js'
 
   const base = import.meta.env.BASE_URL
   const SPELL_ART_URL = `${base}art/art-spell.png`
@@ -325,6 +326,7 @@
       saveState()
 
       awardStars(2, 'Hear & Spell')
+      recordHomeworkCorrect('spell')
       playChime('win')
       burstConfetti({ count: streak % 5 === 0 ? 52 : 30, spread: streak % 5 === 0 ? 250 : 190 })
 

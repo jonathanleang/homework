@@ -33,6 +33,7 @@
     trailPath,
   } from './letterHelpers.js'
   import { awardStars } from './starBank.js'
+  import { recordHomeworkCorrect } from './guidedAccess.js'
 
   const SETTINGS_KEY = 'cs2_settings'
   const STARS_KEY = 'cs2_stars'
@@ -321,6 +322,7 @@
       saveStars()
     }
     playChime('win')
+    recordHomeworkCorrect('copybook')
     const r = svgEl?.getBoundingClientRect?.()
     if (r) {
       burstConfetti({ count: 28, x: r.left + r.width / 2, y: r.top + r.height / 2, spread: 170 })

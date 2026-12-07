@@ -19,6 +19,7 @@
     stopSpeech,
   } from './letterHelpers.js'
   import { awardStars } from './starBank.js'
+  import { recordHomeworkCorrect } from './guidedAccess.js'
 
   const SAVE_KEY = 'wml2_save'
   const DIGRAPHS = ['sh', 'ch', 'th', 'ai', 'ee', 'oo']
@@ -184,6 +185,7 @@
       if (streak > bestStreak) bestStreak = streak
       saveState()
       playChime('correct')
+      recordHomeworkCorrect('word-missing')
       message = 'Correct! 🎉'
       messageKind = 'ok'
       burstConfetti({ count: 18 })

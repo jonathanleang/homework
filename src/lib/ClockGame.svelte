@@ -13,6 +13,7 @@
     shuffle,
   } from './mathFeedback.js'
   import { awardStars } from './starBank.js'
+  import { recordHomeworkCorrect } from './guidedAccess.js'
 
   const base = import.meta.env.BASE_URL
   const CLOCK_ART_URL = `${base}art/art-clock.png`
@@ -246,6 +247,7 @@
     saveState()
 
     awardStars(2, 'Tell the Time')
+    recordHomeworkCorrect('clock')
     sfx.correct()
     if (streak % 5 === 0) {
       sfx.star()

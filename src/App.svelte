@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte'
+  import { get } from 'svelte/store'
   import SpinWheel from './lib/SpinWheel.svelte'
   import MathAddGame from './lib/MathAddGame.svelte'
   import MathSubGame from './lib/MathSubGame.svelte'
@@ -24,7 +25,20 @@
   import ClockGame from './lib/ClockGame.svelte'
   import StatsGame from './lib/StatsGame.svelte'
   import StickerBook from './lib/StickerBook.svelte'
+  import GuidedAccessModal from './lib/GuidedAccessModal.svelte'
   import { starBank, starToast } from './lib/starBank.js'
+  import { burstConfetti, playChime } from './lib/letterHelpers.js'
+  import {
+    HOMEWORK_SUBJECT_MAP,
+    clearGuidedToast,
+    dismissCelebration,
+    guidedAccess,
+    guidedCelebration,
+    guidedProgress,
+    guidedToast,
+    isViewBlocked,
+    showGuidedToast,
+  } from './lib/guidedAccess.js'
   const base = import.meta.env.BASE_URL
 
   const homeworkItems = [
@@ -87,14 +101,18 @@
     ...gameItems.filter((i) => !i.href).map((i) => i.view),
   ])
 
-  function normalizeView(raw) {
-    if (!raw || typeof raw !== 'string') return null
-    const cleaned = raw
+  function cleanRawViewName(raw) {
+    if (!raw || typeof raw !== 'string') return ''
+    return raw
       .trim()
       .replace(/^#+/, '')
       .split('?')[0]
       .replace(/^\/+|\/+$/g, '')
       .toLowerCase()
+  }
+
+  function normalizeView(raw) {
+    const cleaned = cleanRawViewName(raw)
     return validViews.has(cleaned) ? cleaned : null
   }
 
@@ -106,7 +124,7 @@
 
   function parseUrlState() {
     if (typeof window === 'undefined') {
-      return { urlView: null, isFull: false }
+      return { urlView: null, rawTarget: '', isFull: false, openGuided: false }
     }
     const searchParams = new URLSearchParams(window.location.search)
     const rawHash = window.location.hash.replace(/^#+/, '')
@@ -115,9 +133,19 @@
     const hashQuery = qIdx >= 0 ? rawHash.slice(qIdx + 1) : ''
     const hashParams = new URLSearchParams(hashQuery)
 
+    const cleanedHashPath = cleanRawViewName(hashPath)
+    const openGuided =
+      cleanedHashPath === 'guided' ||
+      isTruthyFlag(searchParams.get('guided')) ||
+      isTruthyFlag(hashParams.get('guided'))
+
     const hashView = normalizeView(hashPath) || normalizeView(hashParams.get('view'))
     const queryView = normalizeView(searchParams.get('view'))
     const urlView = hashView || queryView
+    const rawTarget =
+      cleanedHashPath && cleanedHashPath !== 'guided'
+        ? cleanedHashPath
+        : cleanRawViewName(hashParams.get('view')) || cleanRawViewName(searchParams.get('view'))
 
     const isFull =
       isTruthyFlag(searchParams.get('full')) ||
@@ -125,7 +153,7 @@
       isTruthyFlag(hashParams.get('full')) ||
       isTruthyFlag(hashParams.get('standalone'))
 
-    return { urlView, isFull }
+    return { urlView, rawTarget, isFull, openGuided }
   }
 
   function readStoredView() {
@@ -142,6 +170,7 @@
     const params = new URLSearchParams(window.location.search)
     params.delete('view')
     params.delete('standalone')
+    params.delete('guided')
     if (isFull) {
       params.set('full', '1')
     } else {
@@ -160,21 +189,71 @@
     }
   }
 
+  function checkBlockedNow(v, stateOverride) {
+    return isViewBlocked(
+      v,
+      { videoViews: sectionViews.videos, gameViews: sectionViews.games },
+      stateOverride
+    )
+  }
+
+  function getFallbackHomeworkView() {
+    const prog = get(guidedProgress)
+    return prog.nextIncompleteTask?.view || 'homework'
+  }
+
+  function showLockedRedirectToast() {
+    const ga = get(guidedAccess)
+    const prog = get(guidedProgress)
+    if (ga.status === 'locked' || prog.remainingCount > 0) {
+      showGuidedToast(
+        `🔒 Finish your homework first! ${prog.remainingCount} more to unlock!`,
+        { kind: 'locked' }
+      )
+    } else {
+      showGuidedToast('🔒 Locked by parent for this session.', { kind: 'locked' })
+    }
+  }
+
   const initialUrlState = parseUrlState()
-  let view = initialUrlState.urlView || readStoredView() || 'menu'
-  let fullScreen = initialUrlState.isFull
+  const rawInitialCandidate =
+    initialUrlState.urlView ||
+    (initialUrlState.rawTarget === 'editbird' ? 'editbird' : null) ||
+    readStoredView() ||
+    'menu'
+  const initiallyBlocked = checkBlockedNow(rawInitialCandidate)
+  let view = initiallyBlocked
+    ? getFallbackHomeworkView()
+    : normalizeView(rawInitialCandidate) || 'menu'
+  let fullScreen = initiallyBlocked ? false : initialUrlState.isFull
   let returnView = 'menu'
   let sidebarOpen = false
+  let guidedModalOpen = false
 
   let hwFilter = 'all'
   let hwSort = 'numbers-first'
 
+  $: isBlocked = (v) => checkBlockedNow(v, $guidedAccess)
+  $: taskByView = Object.fromEntries(($guidedAccess.tasks || []).map((t) => [t.view, t]))
   $: homeworkCards = sortHomework(
     homeworkItems.filter((i) => hwFilter === 'all' || i.kind === hwFilter),
     hwSort
   )
   $: activeSection = sectionOf(view)
   $: isFullScreen = fullScreen && view !== 'menu'
+
+  $: if ($guidedAccess.active && checkBlockedNow(view, $guidedAccess)) {
+    redirectBlockedView(true)
+  }
+
+  let prevCelebration = false
+  $: if ($guidedCelebration && !prevCelebration) {
+    prevCelebration = true
+    playChime('win')
+    burstConfetti({ count: 72, spread: 280 })
+  } else if (!$guidedCelebration && prevCelebration) {
+    prevCelebration = false
+  }
 
   function sortHomework(list, sort) {
     const arr = [...list]
@@ -196,8 +275,36 @@
     return 'menu'
   }
 
+  function redirectBlockedView(showToast = true) {
+    const fallback = getFallbackHomeworkView()
+    fullScreen = false
+    sidebarOpen = false
+    view = fallback
+    try {
+      localStorage.setItem('view', fallback)
+    } catch {}
+    syncUrl(fallback, false, true)
+    if (showToast) {
+      showLockedRedirectToast()
+    }
+  }
+
+  function openGuidedModal() {
+    sidebarOpen = false
+    guidedModalOpen = true
+  }
+
   function setView(v) {
+    const rawCleaned = cleanRawViewName(v)
+    if (checkBlockedNow(rawCleaned)) {
+      redirectBlockedView(true)
+      return
+    }
     const next = normalizeView(v) || 'menu'
+    if (checkBlockedNow(next)) {
+      redirectBlockedView(true)
+      return
+    }
     if (view === 'menu' || view === 'year2' || view === 'homework' || view === 'videos' || view === 'games') {
       returnView = view
     }
@@ -212,8 +319,16 @@
   }
 
   function handleLocationChange() {
-    const { urlView, isFull } = parseUrlState()
-    const nextView = urlView || 'menu'
+    const { urlView, rawTarget, isFull, openGuided } = parseUrlState()
+    if (openGuided && !get(guidedAccess).active) {
+      guidedModalOpen = true
+    }
+    const candidate = urlView || (rawTarget === 'editbird' ? 'editbird' : null) || 'menu'
+    if (checkBlockedNow(candidate)) {
+      redirectBlockedView(true)
+      return
+    }
+    const nextView = normalizeView(candidate) || 'menu'
     if (nextView === 'menu' || nextView === 'year2' || nextView === 'homework' || nextView === 'videos' || nextView === 'games') {
       returnView = nextView
     }
@@ -225,12 +340,24 @@
   }
 
   onMount(() => {
-    const { urlView, isFull } = parseUrlState()
-    const initialView = urlView || readStoredView() || 'menu'
-    view = initialView
-    fullScreen = isFull
-    try { localStorage.setItem('view', initialView) } catch {}
-    syncUrl(initialView, isFull, true)
+    const { urlView, rawTarget, isFull, openGuided } = parseUrlState()
+    if (openGuided && !get(guidedAccess).active) {
+      guidedModalOpen = true
+    }
+    const candidate =
+      urlView ||
+      (rawTarget === 'editbird' ? 'editbird' : null) ||
+      readStoredView() ||
+      'menu'
+    if (checkBlockedNow(candidate)) {
+      redirectBlockedView(true)
+    } else {
+      const initialView = normalizeView(candidate) || 'menu'
+      view = initialView
+      fullScreen = isFull
+      try { localStorage.setItem('view', initialView) } catch {}
+      syncUrl(initialView, isFull, true)
+    }
 
     window.addEventListener('popstate', handleLocationChange)
     window.addEventListener('hashchange', handleLocationChange)
@@ -242,20 +369,37 @@
 </script>
 
 {#snippet card(item)}
-  {#if item.href}
-    <a class="card" href={item.href} style="--accent: {item.accent}">
+  {@const locked = isBlocked(item.view)}
+  {@const assignedTask = $guidedAccess.active ? taskByView[item.view] : null}
+  {#if item.href && !locked}
+    <a class="card" href={item.href} style="--accent: {item.accent}" data-card-view={item.view}>
       <span class="card-art"><img src={base + item.art} alt="" loading="lazy" /></span>
       <span class="card-emoji" aria-hidden="true">{item.emoji}</span>
       <span class="card-title">{item.title}</span>
       <span class="card-desc">{item.desc}</span>
     </a>
   {:else}
-    <button class="card" on:click={() => go(item.view)} style="--accent: {item.accent}">
-      {#if item.kind}
+    <button
+      type="button"
+      class="card"
+      class:card-locked={locked}
+      data-card-view={item.view}
+      on:click={() => go(item.view)}
+      style="--accent: {item.accent}"
+    >
+      {#if locked}
+        <span class="card-lock-badge">
+          🔒 {$guidedAccess.status === 'locked' ? 'Finish homework first' : 'Locked'}
+        </span>
+      {:else if assignedTask}
+        <span class="card-goal-badge" class:done={assignedTask.completed >= assignedTask.target}>
+          {assignedTask.completed >= assignedTask.target ? '✅' : '🎯'} {assignedTask.completed}/{assignedTask.target}
+        </span>
+      {:else if item.kind}
         <span class="card-tag" class:tag-letters={item.kind === 'letters'}>{item.kind === 'numbers' ? '123' : 'ABC'}</span>
       {/if}
       <span class="card-art"><img src={base + item.art} alt="" loading="lazy" /></span>
-      <span class="card-emoji" aria-hidden="true">{item.emoji}</span>
+      <span class="card-emoji" aria-hidden="true">{locked ? '🔒' : item.emoji}</span>
       <span class="card-title">{item.title}</span>
       <span class="card-desc">{item.desc}</span>
     </button>
@@ -274,7 +418,13 @@
       <p>{desc}</p>
     </div>
     {#if target}
-      <button class="banner-go" on:click={() => go(target)}>See all →</button>
+      <button type="button" class="banner-go" class:banner-locked={isBlocked(target)} on:click={() => go(target)}>
+        {#if isBlocked(target)}
+          🔒 Locked
+        {:else}
+          See all →
+        {/if}
+      </button>
     {/if}
   </div>
 {/snippet}
@@ -307,6 +457,31 @@
           </span>
           <span class="star-bank-count">⭐ {$starBank.balance}</span>
         </button>
+        <button
+          type="button"
+          class="guided-side-btn"
+          class:locked={$guidedAccess.active && $guidedAccess.status === 'locked'}
+          class:unlocked={$guidedAccess.active && $guidedAccess.status === 'unlocked'}
+          data-action="sidebar-guided-access"
+          on:click={openGuidedModal}
+        >
+          <span class="guided-side-icon" aria-hidden="true">
+            {$guidedAccess.active && $guidedAccess.status === 'unlocked' ? '🎉' : '🔒'}
+          </span>
+          <span class="guided-side-copy">
+            <span class="guided-side-label">Guided Access</span>
+            <span class="guided-side-sub">Parent Goals</span>
+          </span>
+          <span class="guided-side-pill">
+            {#if !$guidedAccess.active}
+              Off
+            {:else if $guidedAccess.status === 'unlocked'}
+              Unlocked
+            {:else}
+              Locked
+            {/if}
+          </span>
+        </button>
         <button class="side-link" class:active={view === 'menu'} on:click={() => go('menu')}>
           <span class="side-emoji" aria-hidden="true">🏠</span> All
         </button>
@@ -316,11 +491,19 @@
         <button class="side-link" class:active={activeSection === 'homework'} on:click={() => go('homework')}>
           <span class="side-emoji" aria-hidden="true">📚</span> Homework
         </button>
-        <button class="side-link" class:active={activeSection === 'videos'} on:click={() => go('videos')}>
-          <span class="side-emoji" aria-hidden="true">📺</span> Videos
+        <button class="side-link" class:side-locked={isBlocked('videos')} class:active={activeSection === 'videos'} on:click={() => go('videos')}>
+          <span class="side-emoji" aria-hidden="true">📺</span>
+          <span class="side-link-label">Videos</span>
+          {#if isBlocked('videos')}
+            <span class="side-lock-tag" aria-label="Locked">🔒</span>
+          {/if}
         </button>
-        <button class="side-link" class:active={activeSection === 'games'} on:click={() => go('games')}>
-          <span class="side-emoji" aria-hidden="true">🎮</span> Games
+        <button class="side-link" class:side-locked={isBlocked('games')} class:active={activeSection === 'games'} on:click={() => go('games')}>
+          <span class="side-emoji" aria-hidden="true">🎮</span>
+          <span class="side-link-label">Games</span>
+          {#if isBlocked('games')}
+            <span class="side-lock-tag" aria-label="Locked">🔒</span>
+          {/if}
         </button>
         <button class="side-link" class:active={view === 'stickers'} on:click={() => go('stickers')}>
           <span class="side-emoji" aria-hidden="true">⭐</span> Stickers
@@ -331,7 +514,13 @@
         <div class="side-heading">📚 Homework</div>
         {#each homeworkItems as item}
           <button class="side-link" class:active={view === item.view} on:click={() => go(item.view)}>
-            <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+            <span class="side-emoji" aria-hidden="true">{item.emoji}</span>
+            <span class="side-link-label">{item.title}</span>
+            {#if $guidedAccess.active && taskByView[item.view]}
+              <span class="side-goal-tag">
+                {taskByView[item.view].completed}/{taskByView[item.view].target}{taskByView[item.view].completed >= taskByView[item.view].target ? '✅' : ''}
+              </span>
+            {/if}
           </button>
         {/each}
       </div>
@@ -340,7 +529,13 @@
         <div class="side-heading">🧮 Year 2</div>
         {#each year2Items as item}
           <button class="side-link" class:active={view === item.view} on:click={() => go(item.view)}>
-            <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+            <span class="side-emoji" aria-hidden="true">{item.emoji}</span>
+            <span class="side-link-label">{item.title}</span>
+            {#if $guidedAccess.active && taskByView[item.view]}
+              <span class="side-goal-tag">
+                {taskByView[item.view].completed}/{taskByView[item.view].target}{taskByView[item.view].completed >= taskByView[item.view].target ? '✅' : ''}
+              </span>
+            {/if}
           </button>
         {/each}
       </div>
@@ -348,8 +543,19 @@
       <div class="side-group">
         <div class="side-heading">📺 Videos</div>
         {#each videoItems as item}
-          <button class="side-link" class:active={view === item.view} on:click={() => go(item.view)}>
-            <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+          {@const itemLocked = isBlocked(item.view)}
+          <button
+            type="button"
+            class="side-link"
+            class:side-locked={itemLocked}
+            class:active={view === item.view}
+            on:click={() => go(item.view)}
+          >
+            <span class="side-emoji" aria-hidden="true">{item.emoji}</span>
+            <span class="side-link-label">{item.title}</span>
+            {#if itemLocked}
+              <span class="side-lock-tag" aria-label="Locked">🔒</span>
+            {/if}
           </button>
         {/each}
       </div>
@@ -357,13 +563,26 @@
       <div class="side-group">
         <div class="side-heading">🎮 Games</div>
         {#each gameItems as item}
-          {#if item.href}
-            <a class="side-link" href={item.href}>
-              <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+          {@const itemLocked = isBlocked(item.view)}
+          {#if item.href && !itemLocked}
+            <a class="side-link" href={item.href} data-side-view={item.view}>
+              <span class="side-emoji" aria-hidden="true">{item.emoji}</span>
+              <span class="side-link-label">{item.title}</span>
             </a>
           {:else}
-            <button class="side-link" class:active={view === item.view} on:click={() => go(item.view)}>
-              <span class="side-emoji" aria-hidden="true">{item.emoji}</span> {item.title}
+            <button
+              type="button"
+              class="side-link"
+              class:side-locked={itemLocked}
+              class:active={view === item.view}
+              data-side-view={item.view}
+              on:click={() => go(item.view)}
+            >
+              <span class="side-emoji" aria-hidden="true">{item.emoji}</span>
+              <span class="side-link-label">{item.title}</span>
+              {#if itemLocked}
+                <span class="side-lock-tag" aria-label="Locked">🔒</span>
+              {/if}
             </button>
           {/if}
         {/each}
@@ -374,6 +593,62 @@
 
   <main class="content">
     <div class="content-inner">
+      {#if $guidedAccess.active && !isFullScreen}
+        <section
+          class="mission-bar"
+          class:unlocked={$guidedAccess.status === 'unlocked'}
+          aria-label="Guided Access Mission"
+        >
+          <div class="mission-bar-top">
+            <span class="mission-status-badge" class:unlocked={$guidedAccess.status === 'unlocked'}>
+              {#if $guidedAccess.status === 'unlocked'}
+                🎉 Rewards Unlocked!
+              {:else}
+                🔒 Finish Homework First
+              {/if}
+            </span>
+
+            <div class="mission-overall">
+              <span class="mission-counter">
+                {$guidedProgress.totalCompleted}/{$guidedProgress.totalTarget} done
+              </span>
+              <span class="mission-meter" aria-hidden="true">
+                <span class="mission-meter-fill" style="width: {$guidedProgress.pct}%"></span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              class="mission-parent-btn"
+              data-action="open-parent-controls"
+              on:click={openGuidedModal}
+            >
+              ⚙️ Parent
+            </button>
+          </div>
+
+          <div class="mission-pills" role="list" aria-label="Homework mission tasks">
+            {#each $guidedAccess.tasks as task (task.view)}
+              {@const taskDone = task.completed >= task.target}
+              <button
+                type="button"
+                class="mission-task-pill"
+                class:done={taskDone}
+                class:current={view === task.view}
+                data-mission-task={task.view}
+                on:click={() => go(task.view)}
+              >
+                <span aria-hidden="true">{task.emoji}</span>
+                <span>{task.title}</span>
+                <span class="mission-pill-score">
+                  {task.completed}/{task.target}{taskDone ? ' ✅' : ''}
+                </span>
+              </button>
+            {/each}
+          </div>
+        </section>
+      {/if}
+
       {#if view === 'menu'}
         <section class="page">
           <div class="hero">
@@ -391,6 +666,76 @@
             <p>Pick homework, a video, or a game — and have fun learning!</p>
           </div>
 
+          {#if $guidedAccess.active}
+            <section class="home-mission-card" class:unlocked={$guidedAccess.status === 'unlocked'}>
+              <div class="home-mission-head">
+                <div class="home-mission-title-wrap">
+                  <span class="home-mission-icon" aria-hidden="true">🎯</span>
+                  <div>
+                    <h2>Today's Homework Mission</h2>
+                    <p>
+                      {#if $guidedAccess.status === 'unlocked'}
+                        Hooray! All {$guidedProgress.totalTarget} goals finished — reward time is unlocked!
+                      {:else}
+                        Complete {$guidedProgress.remainingCount} more {$guidedProgress.remainingCount === 1 ? 'goal' : 'goals'} to unlock
+                        {$guidedAccess.unlockGames && $guidedAccess.unlockVideos
+                          ? 'Games & YouTube'
+                          : $guidedAccess.unlockGames
+                            ? 'Games'
+                            : 'YouTube'}!
+                      {/if}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="home-mission-parent-btn"
+                  on:click={openGuidedModal}
+                >
+                  ⚙️ Parent
+                </button>
+              </div>
+
+              <div class="home-mission-tasks">
+                {#each $guidedAccess.tasks as task (task.view)}
+                  {@const taskDone = task.completed >= task.target}
+                  {@const taskPct = task.target > 0 ? Math.min(100, Math.round((task.completed / task.target) * 100)) : 0}
+                  {@const unitLabel = HOMEWORK_SUBJECT_MAP[task.view]?.unitLabel || 'correct answers'}
+                  <div class="home-mission-row" class:done={taskDone}>
+                    <div class="home-mission-row-info">
+                      <span class="home-mission-emoji" aria-hidden="true">{task.emoji}</span>
+                      <div class="home-mission-row-text">
+                        <div class="home-mission-row-top">
+                          <span class="home-mission-name">{task.title}</span>
+                          <span class="home-mission-count">
+                            {task.completed}/{task.target} {unitLabel}
+                          </span>
+                        </div>
+                        <div class="home-mission-bar-track" aria-hidden="true">
+                          <div class="home-mission-bar-fill" style="width: {taskPct}%"></div>
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      class="home-mission-cta"
+                      class:done={taskDone}
+                      on:click={() => go(task.view)}
+                    >
+                      {#if taskDone}
+                        ✅ Done · Replay →
+                      {:else if task.completed > 0}
+                        Continue →
+                      {:else}
+                        Start →
+                      {/if}
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            </section>
+          {/if}
+
           <button class="sticker-banner" on:click={() => go('stickers')}>
             <span class="sticker-banner-art">
               <img src={`${base}art/art-stickers.png`} alt="" loading="lazy" />
@@ -401,6 +746,24 @@
             </span>
             <span class="sticker-banner-pill">⭐ {$starBank.balance} · Open →</span>
           </button>
+
+          {#if !$guidedAccess.active}
+            <button
+              type="button"
+              class="guided-launcher-banner"
+              data-action="open-guided-setup"
+              on:click={openGuidedModal}
+            >
+              <span class="guided-launcher-icon" aria-hidden="true">🔒</span>
+              <span class="guided-launcher-text">
+                <span class="guided-launcher-title">Guided Access · Parent Homework Mode</span>
+                <span class="guided-launcher-desc">
+                  Pick homework activities &amp; question targets your child finishes before Games or YouTube unlock.
+                </span>
+              </span>
+              <span class="guided-launcher-pill">🔒 Guided Access →</span>
+            </button>
+          {/if}
 
           {@render banner('Year 2', 'School work for Year 2 — Unit 5 Statistics', ['art/art-math-hero.png'], 'year2')}
           <div class="cards">
@@ -571,6 +934,101 @@
       <span class="star-toast-reason">{$starToast.reason}</span>
     </div>
   {/if}
+
+  {#if $guidedToast}
+    <div
+      class="guided-toast"
+      class:locked={$guidedToast.kind === 'locked'}
+      role="status"
+      aria-live="polite"
+    >
+      <span class="guided-toast-msg">{$guidedToast.message}</span>
+      {#if $guidedToast.actionView}
+        <button
+          type="button"
+          class="guided-toast-action"
+          on:click={() => {
+            const targetView = $guidedToast.actionView
+            clearGuidedToast()
+            go(targetView)
+          }}
+        >
+          {$guidedToast.actionLabel || 'Go →'}
+        </button>
+      {/if}
+    </div>
+  {/if}
+
+  {#if $guidedCelebration}
+    <div class="celebrate-overlay" role="presentation">
+      <button
+        type="button"
+        class="celebrate-backdrop"
+        aria-label="Close celebration"
+        on:click={dismissCelebration}
+      ></button>
+      <div
+        class="celebrate-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="guided-celebrate-title"
+      >
+        <div class="celebrate-trophy" aria-hidden="true">🎉🏆🌟</div>
+        <h2 id="guided-celebrate-title">🎉 Homework Done! Reward Time Unlocked!</h2>
+        <p class="celebrate-sub">
+          Amazing work! You completed all {$guidedProgress.totalTarget} homework goals!
+        </p>
+
+        <div class="celebrate-completed-pills">
+          {#each $guidedAccess.tasks as task (task.view)}
+            <span class="celebrate-pill">
+              {task.emoji} {task.title} {task.completed}/{task.target} ✅
+            </span>
+          {/each}
+        </div>
+
+        <div class="celebrate-actions">
+          {#if $guidedAccess.unlockGames}
+            <button
+              type="button"
+              class="celebrate-btn games"
+              on:click={() => {
+                dismissCelebration()
+                go('games')
+              }}
+            >
+              🎮 Play Games
+            </button>
+          {/if}
+          {#if $guidedAccess.unlockVideos}
+            <button
+              type="button"
+              class="celebrate-btn videos"
+              on:click={() => {
+                dismissCelebration()
+                go('videos')
+              }}
+            >
+              📺 Watch YouTube
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="celebrate-btn explore"
+            on:click={dismissCelebration}
+          >
+            🏠 Keep Exploring
+          </button>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <GuidedAccessModal
+    open={guidedModalOpen}
+    onClose={() => (guidedModalOpen = false)}
+    onNavigate={(targetView) => go(targetView)}
+  />
 </div>
 
 <style>
@@ -1345,5 +1803,641 @@
   }
   .page-head p {
     color: #64748b;
+  }
+
+  /* ---------- Guided Access UI ---------- */
+  .side-link-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .side-link.side-locked {
+    opacity: 0.78;
+  }
+  .side-lock-tag {
+    margin-left: auto;
+    font-size: 0.85rem;
+    flex-shrink: 0;
+  }
+  .side-goal-tag {
+    margin-left: auto;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    font-size: 0.72rem;
+    font-weight: 800;
+    flex-shrink: 0;
+  }
+  .side-link.active .side-goal-tag {
+    background: #eef2ff;
+    color: #4338ca;
+  }
+
+  .guided-side-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    width: 100%;
+    padding: 0.55rem 0.7rem;
+    margin-bottom: 0.25rem;
+    border: 2px solid rgba(255, 255, 255, 0.45);
+    border-radius: 1rem;
+    background: rgba(15, 23, 42, 0.26);
+    color: #ffffff;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: transform 0.14s ease, background 0.15s ease;
+  }
+  .guided-side-btn:hover {
+    transform: translateY(-1px);
+    background: rgba(15, 23, 42, 0.38);
+  }
+  .guided-side-btn.locked {
+    background: linear-gradient(135deg, #b45309 0%, #dc2626 100%);
+    border-color: #fde68a;
+    box-shadow: 0 6px 14px rgba(127, 29, 29, 0.32);
+  }
+  .guided-side-btn.unlocked {
+    background: linear-gradient(135deg, #059669 0%, #0d9488 100%);
+    border-color: #a7f3d0;
+    box-shadow: 0 6px 14px rgba(6, 78, 59, 0.32);
+  }
+  .guided-side-icon {
+    font-size: 1.3rem;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+  .guided-side-copy {
+    display: grid;
+    min-width: 0;
+    flex: 1;
+  }
+  .guided-side-label {
+    font-weight: 800;
+    font-size: 0.9rem;
+    line-height: 1.15;
+    color: #ffffff;
+  }
+  .guided-side-sub {
+    font-size: 0.7rem;
+    color: rgba(255, 255, 255, 0.86);
+    font-weight: 600;
+  }
+  .guided-side-pill {
+    flex-shrink: 0;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.94);
+    color: #1e293b;
+    font-weight: 900;
+    font-size: 0.74rem;
+  }
+  .guided-side-btn.locked .guided-side-pill {
+    color: #991b1b;
+  }
+  .guided-side-btn.unlocked .guided-side-pill {
+    color: #065f46;
+  }
+
+  /* Sticky Mission Bar */
+  .mission-bar {
+    position: sticky;
+    top: 4.35rem;
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.7rem 0.9rem;
+    border-radius: 1.25rem;
+    background: rgba(255, 251, 235, 0.96);
+    backdrop-filter: blur(8px);
+    border: 3px solid #fbbf24;
+    box-shadow: 0 10px 26px rgba(180, 83, 9, 0.16);
+    text-align: left;
+  }
+  @media (min-width: 960px) {
+    .mission-bar {
+      top: 0.75rem;
+    }
+  }
+  .mission-bar.unlocked {
+    background: rgba(236, 253, 245, 0.96);
+    border-color: #34d399;
+    box-shadow: 0 10px 26px rgba(5, 150, 105, 0.16);
+  }
+  .mission-bar-top {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+  .mission-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.28rem 0.72rem;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #f59e0b, #ea580c);
+    color: #ffffff;
+    font-size: 0.84rem;
+    font-weight: 900;
+    flex-shrink: 0;
+  }
+  .mission-status-badge.unlocked {
+    background: linear-gradient(135deg, #10b981, #059669);
+  }
+  .mission-overall {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1;
+    min-width: 140px;
+  }
+  .mission-counter {
+    font-size: 0.86rem;
+    font-weight: 900;
+    color: #1e293b;
+    white-space: nowrap;
+  }
+  .mission-meter {
+    flex: 1;
+    max-width: 220px;
+    height: 0.58rem;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.12);
+    overflow: hidden;
+  }
+  .mission-meter-fill {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #6366f1, #10b981);
+    transition: width 0.25s ease;
+  }
+  .mission-parent-btn {
+    margin-left: auto;
+    padding: 0.34rem 0.8rem;
+    border-radius: 999px;
+    border: 2px solid #cbd5e1;
+    background: #ffffff;
+    color: #1e293b;
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  .mission-parent-btn:hover {
+    background: #eef2ff;
+    border-color: #6366f1;
+    color: #312e81;
+  }
+  .mission-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.42rem;
+  }
+  .mission-task-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.7rem;
+    border-radius: 999px;
+    border: 2px solid #cbd5e1;
+    background: #ffffff;
+    color: #1e293b;
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: transform 0.1s ease, border-color 0.14s ease;
+  }
+  .mission-task-pill:hover {
+    transform: translateY(-1px);
+    border-color: #6366f1;
+  }
+  .mission-task-pill.current {
+    border-color: #4f46e5;
+    background: #eef2ff;
+    color: #312e81;
+    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.2);
+  }
+  .mission-task-pill.done {
+    border-color: #34d399;
+    background: #ecfdf5;
+    color: #065f46;
+  }
+  .mission-pill-score {
+    font-weight: 900;
+  }
+
+  /* Home Launcher & Mission Card */
+  .guided-launcher-banner {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    width: 100%;
+    text-align: left;
+    padding: 0.85rem 1.1rem;
+    border-radius: 1.45rem;
+    border: 3px solid #c7d2fe;
+    background: linear-gradient(120deg, #eef2ff 0%, #ede9fe 55%, #e0f2fe 100%);
+    box-shadow: 0 8px 20px rgba(79, 70, 229, 0.12);
+    font-family: inherit;
+    color: #1e293b;
+    cursor: pointer;
+    transition: transform 0.14s ease, box-shadow 0.2s ease;
+  }
+  .guided-launcher-banner:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 26px rgba(79, 70, 229, 0.2);
+  }
+  .guided-launcher-icon {
+    width: 3.3rem;
+    height: 3.3rem;
+    border-radius: 1rem;
+    background: #ffffff;
+    border: 2px solid #a5b4fc;
+    display: grid;
+    place-items: center;
+    font-size: 1.65rem;
+    flex-shrink: 0;
+    box-shadow: 0 4px 10px rgba(79, 70, 229, 0.15);
+  }
+  .guided-launcher-text {
+    display: grid;
+    gap: 0.15rem;
+    flex: 1;
+    min-width: 0;
+  }
+  .guided-launcher-title {
+    font-size: clamp(1.05rem, 1.9vw, 1.28rem);
+    font-weight: 900;
+    color: #312e81;
+  }
+  .guided-launcher-desc {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #475569;
+  }
+  .guided-launcher-pill {
+    flex-shrink: 0;
+    padding: 0.5rem 1rem;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    font-weight: 800;
+    font-size: 0.9rem;
+    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
+  }
+  @media (max-width: 640px) {
+    .guided-launcher-banner {
+      flex-wrap: wrap;
+    }
+    .guided-launcher-pill {
+      margin-left: auto;
+    }
+  }
+
+  .home-mission-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    padding: 1.05rem 1.15rem;
+    border-radius: 1.5rem;
+    background: linear-gradient(135deg, #fffbeb 0%, #ffffff 60%, #eef2ff 100%);
+    border: 3px solid #fbbf24;
+    box-shadow: 0 10px 26px rgba(217, 119, 6, 0.14);
+    text-align: left;
+  }
+  .home-mission-card.unlocked {
+    background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 65%, #e0f2fe 100%);
+    border-color: #34d399;
+  }
+  .home-mission-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .home-mission-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+  .home-mission-icon {
+    width: 2.9rem;
+    height: 2.9rem;
+    border-radius: 0.95rem;
+    background: #ffffff;
+    border: 2px solid #fde68a;
+    display: grid;
+    place-items: center;
+    font-size: 1.5rem;
+    flex-shrink: 0;
+  }
+  .home-mission-head h2 {
+    margin: 0;
+    font-size: clamp(1.15rem, 2.2vw, 1.45rem);
+    font-weight: 900;
+    color: #1e1b4b;
+  }
+  .home-mission-head p {
+    margin: 0.15rem 0 0;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #475569;
+  }
+  .home-mission-parent-btn {
+    padding: 0.42rem 0.9rem;
+    border-radius: 999px;
+    border: 2px solid #cbd5e1;
+    background: #ffffff;
+    color: #1e293b;
+    font-family: inherit;
+    font-size: 0.85rem;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .home-mission-tasks {
+    display: grid;
+    gap: 0.55rem;
+  }
+  .home-mission-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.8rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 1rem;
+    background: #ffffff;
+    border: 2px solid #e2e8f0;
+  }
+  .home-mission-row.done {
+    border-color: #6ee7b7;
+    background: #f0fdf4;
+  }
+  .home-mission-row-info {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex: 1;
+    min-width: 0;
+  }
+  .home-mission-emoji {
+    font-size: 1.45rem;
+    flex-shrink: 0;
+  }
+  .home-mission-row-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+    flex: 1;
+    min-width: 0;
+  }
+  .home-mission-row-top {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .home-mission-name {
+    font-weight: 900;
+    font-size: 0.95rem;
+    color: #0f172a;
+  }
+  .home-mission-count {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #475569;
+  }
+  .home-mission-bar-track {
+    height: 0.5rem;
+    border-radius: 999px;
+    background: #e2e8f0;
+    overflow: hidden;
+  }
+  .home-mission-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #6366f1, #10b981);
+    transition: width 0.25s ease;
+  }
+  .home-mission-cta {
+    padding: 0.45rem 0.95rem;
+    border-radius: 999px;
+    border: none;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 0.85rem;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .home-mission-cta.done {
+    background: #10b981;
+  }
+  @media (max-width: 560px) {
+    .home-mission-row {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .home-mission-cta {
+      width: 100%;
+    }
+  }
+
+  /* Locked Card & Badge Styling */
+  .card.card-locked {
+    border-color: #cbd5e1;
+    background: #f8fafc;
+  }
+  .card.card-locked .card-art {
+    filter: grayscale(0.65) opacity(0.75);
+  }
+  .card-lock-badge {
+    position: absolute;
+    top: 0.55rem;
+    left: 0.55rem;
+    z-index: 2;
+    padding: 0.18rem 0.58rem;
+    border-radius: 999px;
+    background: #1e293b;
+    color: #ffffff;
+    font-size: 0.7rem;
+    font-weight: 800;
+    box-shadow: 0 3px 8px rgba(15, 23, 42, 0.25);
+  }
+  .card-goal-badge {
+    position: absolute;
+    top: 0.55rem;
+    left: 0.55rem;
+    z-index: 2;
+    padding: 0.18rem 0.58rem;
+    border-radius: 999px;
+    background: #4f46e5;
+    color: #ffffff;
+    font-size: 0.72rem;
+    font-weight: 900;
+    box-shadow: 0 3px 8px rgba(79, 70, 229, 0.3);
+  }
+  .card-goal-badge.done {
+    background: #059669;
+  }
+  .banner-go.banner-locked {
+    background: #475569;
+    box-shadow: none;
+  }
+
+  /* Guided Toast */
+  .guided-toast {
+    position: fixed;
+    bottom: 1.25rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 98;
+    max-width: min(92vw, 560px);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.68rem 1.1rem;
+    border-radius: 999px;
+    background: #1e1b4b;
+    color: #ffffff;
+    border: 3px solid #a5b4fc;
+    font-weight: 800;
+    font-size: 0.92rem;
+    box-shadow: 0 14px 32px rgba(15, 23, 42, 0.38);
+    animation: starToastPop 0.28s cubic-bezier(0.22, 1.25, 0.36, 1);
+  }
+  .guided-toast.locked {
+    background: #7c2d12;
+    border-color: #fdba74;
+  }
+  .guided-toast-msg {
+    line-height: 1.25;
+  }
+  .guided-toast-action {
+    padding: 0.28rem 0.72rem;
+    border-radius: 999px;
+    border: none;
+    background: #ffffff;
+    color: #1e1b4b;
+    font-family: inherit;
+    font-size: 0.8rem;
+    font-weight: 900;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  /* Unlock Celebration Modal */
+  .celebrate-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 130;
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+    box-sizing: border-box;
+  }
+  .celebrate-backdrop {
+    position: fixed;
+    inset: 0;
+    border: none;
+    background: rgba(15, 23, 42, 0.6);
+    backdrop-filter: blur(4px);
+    cursor: pointer;
+  }
+  .celebrate-modal {
+    position: relative;
+    z-index: 1;
+    width: min(100%, 500px);
+    padding: 1.85rem 1.5rem;
+    border-radius: 1.75rem;
+    background: linear-gradient(160deg, #fffbeb 0%, #ffffff 55%, #ecfdf5 100%);
+    color: #1e293b;
+    border: 4px solid #fbbf24;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.42);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.9rem;
+    animation: starToastPop 0.35s cubic-bezier(0.22, 1.25, 0.36, 1);
+  }
+  .celebrate-trophy {
+    font-size: 2.9rem;
+    line-height: 1.1;
+  }
+  .celebrate-modal h2 {
+    margin: 0;
+    font-size: clamp(1.35rem, 3vw, 1.75rem);
+    font-weight: 900;
+    color: #1e1b4b;
+  }
+  .celebrate-sub {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: #475569;
+  }
+  .celebrate-completed-pills {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.4rem;
+  }
+  .celebrate-pill {
+    padding: 0.28rem 0.7rem;
+    border-radius: 999px;
+    background: #ecfdf5;
+    border: 1.5px solid #6ee7b7;
+    color: #065f46;
+    font-size: 0.82rem;
+    font-weight: 800;
+  }
+  .celebrate-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.6rem;
+    width: 100%;
+    margin-top: 0.25rem;
+  }
+  .celebrate-btn {
+    padding: 0.7rem 1.2rem;
+    border-radius: 999px;
+    border: none;
+    font-family: inherit;
+    font-size: 0.95rem;
+    font-weight: 900;
+    cursor: pointer;
+    transition: transform 0.12s ease;
+  }
+  .celebrate-btn:hover {
+    transform: translateY(-2px);
+  }
+  .celebrate-btn.games {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #ffffff;
+    box-shadow: 0 6px 16px rgba(79, 70, 229, 0.35);
+  }
+  .celebrate-btn.videos {
+    background: linear-gradient(135deg, #ef4444, #ec4899);
+    color: #ffffff;
+    box-shadow: 0 6px 16px rgba(239, 68, 68, 0.32);
+  }
+  .celebrate-btn.explore {
+    background: #f1f5f9;
+    border: 2px solid #cbd5e1;
+    color: #1e293b;
   }
 </style>

@@ -36,6 +36,7 @@
     waypointsForPoly,
   } from './letterHelpers.js'
   import { awardStars } from './starBank.js'
+  import { recordHomeworkCorrect } from './guidedAccess.js'
 
   const SETTINGS_KEY = 'cp2_settings'
   const STARS_KEY = 'cp2_stars'
@@ -474,6 +475,7 @@
       saveStars()
     }
     playChime('win')
+    recordHomeworkCorrect('copybook-print')
     celebrate()
 
     if (mode === 'word') {

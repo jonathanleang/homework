@@ -8,7 +8,7 @@
 import { normalizeBlock } from '../editcraft/shapes.js'
 import { SURF_SHAPE_IDS, MAX_RUNNER_BLOCKS, MAX_BOARD_BLOCKS } from './constants.js'
 
-export const RUNNER_GRID = { minX: -3, maxX: 3, minY: 0, maxY: 6, minZ: -3, maxZ: 3, unit: 0.24 }
+export const RUNNER_GRID = { minX: -3, maxX: 3, minY: 0, maxY: 6, minZ: -3, maxZ: 3, unit: 0.25 }
 export const BOARD_GRID = { minX: -3, maxX: 3, minY: 0, maxY: 2, minZ: -5, maxZ: 5, unit: 0.25 }
 
 /**

@@ -1433,7 +1433,7 @@
           <button class="cta-btn studio" on:click={() => enterStudio('runner')}>🧱 Blocks</button>
         </div>
       </aside>
-      <div class="course-preview-hint">🎥 Live 3D Runner Preview · Switch to 🧱 Studio to customize!</div>
+      <div class="course-preview-hint"><span>🎥 Live 3D Runner Preview · Switch to 🧱 Studio to customize!</span></div>
     {/if}
 
     {#if toastMsg}
@@ -2512,16 +2512,25 @@
   .course-preview-hint {
     position: absolute;
     bottom: 0.8rem;
-    left: calc(412px + 50%);
-    transform: translateX(-50%);
+    left: 412px;
+    right: 0;
     z-index: 8;
-    background: rgba(15, 23, 42, 0.72);
-    padding: 0.32rem 0.8rem;
+    display: flex;
+    justify-content: center;
+    padding: 0 1rem;
+    pointer-events: none;
+  }
+  .course-preview-hint span {
+    max-width: 100%;
+    background: rgba(15, 23, 42, 0.78);
+    border: 1.5px solid rgba(255, 255, 255, 0.24);
+    padding: 0.34rem 0.85rem;
     border-radius: 999px;
     font-size: 0.76rem;
     font-weight: 700;
-    pointer-events: none;
-    white-space: nowrap;
+    line-height: 1.3;
+    text-align: center;
+    white-space: normal;
   }
 
   /* ---------- Toast ---------- */

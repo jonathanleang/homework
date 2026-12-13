@@ -211,6 +211,8 @@ function addBlockMesh(group, blk, cache, unit, pivot) {
     (blk.y - pivot.y) * unit,
     (blk.z - pivot.z) * unit
   )
+  // EditCraft unit geometries are ~1.0 world unit; scale each voxel to its grid unit.
+  mesh.scale.setScalar(unit)
   mesh.rotation.y = (blk.rot || 0) * (Math.PI / 2)
   group.add(mesh)
   return mesh
@@ -246,15 +248,15 @@ export function buildRunnerRig(blocks, cache) {
 
   // Jetpack flame cones (shown during jetpack flight)
   const flameGroup = new THREE.Group()
-  flameGroup.position.set(0, -1.1 * u, -1.35 * u)
+  flameGroup.position.set(0, -0.9 * u, -1.25 * u)
   const flameOuter = new THREE.Mesh(
-    new THREE.ConeGeometry(0.22, 0.75, 8),
+    new THREE.ConeGeometry(0.15, 0.52, 8),
     cache.getBasic(0xff7a00, { opacity: 0.88 })
   )
   flameOuter.rotation.x = Math.PI
-  flameOuter.position.y = -0.32
+  flameOuter.position.y = -0.24
   const flameInner = new THREE.Mesh(
-    new THREE.ConeGeometry(0.12, 0.45, 8),
+    new THREE.ConeGeometry(0.08, 0.32, 8),
     cache.getBasic(0xfef08a, { opacity: 0.95 })
   )
   flameInner.rotation.x = Math.PI
@@ -286,17 +288,17 @@ export function buildBoardMesh(blocks, cache) {
     addBlockMesh(group, blk, cache, u, { x: 0, y: 0, z: 0 })
   }
   // Glowing hover trail ribbon behind the board (+Z)
-  const trailGeo = new THREE.PlaneGeometry(1.05, 3.2)
+  const trailGeo = new THREE.PlaneGeometry(0.72, 2.6)
   trailGeo.rotateX(-Math.PI / 2)
   const trail = new THREE.Mesh(trailGeo, cache.getBasic(0x38e8ff, { opacity: 0.62, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }))
-  trail.position.set(0, 0.03, 2.0)
+  trail.position.set(0, -0.08, 1.65)
   group.add(trail)
   const glow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.35, 2.4),
+    new THREE.PlaneGeometry(1.0, 2.0),
     cache.getBasic(0x67e8f9, { opacity: 0.22, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
   )
   glow.rotation.x = -Math.PI / 2
-  glow.position.set(0, -0.12, 0.3)
+  glow.position.set(0, -0.13, 0.2)
   group.add(glow)
   group.userData = { trail, glow }
   return group
@@ -985,12 +987,12 @@ export class EditSurfWorld3D {
       this.studioPreview = buildBoardMesh(this.studioBlocks, this.cache)
       this.studioPreview.position.y = 0.24
       this.studioGroup.add(this.studioPreview)
-      this.orbitTarget.set(0, 0.35, 0)
+      this.orbitTarget.set(0, 0.28, 0)
     } else {
       this.studioPreview = buildRunnerRig(this.studioBlocks, this.cache)
       this.studioPreview.rotation.y = Math.PI
       this.studioGroup.add(this.studioPreview)
-      this.orbitTarget.set(0, 0.85, 0)
+      this.orbitTarget.set(0, 0.82, 0)
     }
 
     // Invisible hit boxes for each block cell so clicks place/remove reliably
@@ -1007,8 +1009,8 @@ export class EditSurfWorld3D {
 
   resetStudioCamera() {
     this.orbitYaw = 0.58
-    this.orbitPitch = 0.48
-    this.orbitDist = this.studioKind === 'board' ? 7.4 : 9.8
+    this.orbitPitch = 0.42
+    this.orbitDist = this.studioKind === 'board' ? 4.4 : 5.6
   }
 
   _updateNdc(clientX, clientY) {
@@ -1277,7 +1279,7 @@ export class EditSurfWorld3D {
     if (!this.runnerRig) return
     const u = this.runnerRig.userData
     this.runnerSlot.position.set(state.x, state.y, 0)
-    this.boardSlot.position.set(state.x, state.y - 0.17, 0.05)
+    this.boardSlot.position.set(state.x, state.y - 0.14, 0.05)
 
     const laneDelta = LANE_X[state.lane] - state.x
     u.lean.rotation.z = THREE.MathUtils.lerp(u.lean.rotation.z, -laneDelta * 0.22, Math.min(1, dt * 10))
@@ -1476,7 +1478,7 @@ export class EditSurfWorld3D {
       const pts = Array.from(this.pointers.values())
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)
       if (this.pinchDist > 0) {
-        this.orbitDist = Math.max(3, Math.min(18, this.orbitDist + (this.pinchDist - dist) * 0.025))
+        this.orbitDist = Math.max(2.2, Math.min(14, this.orbitDist + (this.pinchDist - dist) * 0.018))
       }
       this.pinchDist = dist
       return
@@ -1566,7 +1568,7 @@ export class EditSurfWorld3D {
   _onWheel(e) {
     if (this.mode !== 'studio' || e.target !== this.canvas) return
     e.preventDefault()
-    this.orbitDist = Math.max(3, Math.min(18, this.orbitDist + e.deltaY * 0.008))
+    this.orbitDist = Math.max(2.2, Math.min(14, this.orbitDist + e.deltaY * 0.006))
   }
 
   dispose() {

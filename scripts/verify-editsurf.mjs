@@ -1,0 +1,501 @@
+#!/usr/bin/env node
+/**
+ * EditSurf 3D — Pure Node Automated Verification Suite
+ * Validates:
+ *  1. 6 premade Runners, 6 Hoverboards, 4 Train Styles & 4 Themes (16×16 NearestFilter textures)
+ *  2. 3-lane Course Fairness Validation (rejects 3-lane full-height block, roof continuity, reachability, jetpack)
+ *  3. Ramp climbing, roof landing/hopping, coyote time & height-transition physics
+ *  4. Stumble + Owl Inspector chaser, barriers, hoverboard shield explosion & finish gate
+ *  5. Lossless EDITSURF1: share-code round-trips (incl. embedded custom AI textures)
+ *  6. Deterministic offline AI pack generation + exact /api/v1/surf/* backend contract
+ */
+import assert from 'node:assert/strict'
+import * as THREE from 'three'
+import {
+  LANE_X,
+  TRAIN_HEIGHT,
+  TRAIN_LENGTH,
+  RAMP_LENGTH,
+  THEME_LIST,
+  THEME_IDS,
+  SEGMENT_TYPES,
+  POWERUP_TYPES,
+} from '../src/lib/editsurf/constants.js'
+import {
+  PRESET_COURSES,
+  createEmptyCourse,
+  validateCourse,
+  generateEndlessSegment,
+  makeRng,
+} from '../src/lib/editsurf/course.js'
+import {
+  PRESET_RUNNERS,
+  PRESET_BOARDS,
+  TRAIN_STYLES,
+  RUNNER_GRID,
+  BOARD_GRID,
+  inferRunnerPart,
+  normalizeStudioBlocks,
+} from '../src/lib/editsurf/presets.js'
+import {
+  createRunnerState,
+  stepRunner,
+  switchLane,
+  requestJump,
+  requestRoll,
+  activateHoverboard,
+  getObstacleSurfaceAt,
+  sampleTrackSurface,
+  explodeNearbyObstacles,
+} from '../src/lib/editsurf/physics.js'
+import { createTrack } from '../src/lib/editsurf/track.js'
+import { encodeSurfShareCode, decodeSurfShareCode } from '../src/lib/editsurf/share.js'
+import { generateLocalSurf } from '../src/lib/editsurf/aiFallback.js'
+import { generateLocalAiTexture, createThreeBlockTexture, TEXTURE_PRESET_BY_ID } from '../src/lib/editcraft/blockTextures.js'
+import { SHAPE_IDS } from '../src/lib/editcraft/shapes.js'
+import {
+  requestAiSurf,
+  publishSurfPack,
+  fetchSurfWorldFeed,
+  likeSurfItem,
+  unlikeSurfItem,
+  deleteSurfItem,
+  SURF_DEVICE_STORAGE_KEY,
+} from '../src/lib/editsurf/api.js'
+
+console.log('=== EditSurf 3D Verification ===')
+
+// ---------------------------------------------------------------------------
+// 1. Premade Runners, Hoverboards, Train Styles, Themes & Textures
+// ---------------------------------------------------------------------------
+assert.deepEqual(
+  PRESET_RUNNERS.map((r) => r.name),
+  ['EditBird Surfer', 'Pixel Owl', 'Robo-Bot', 'Dino Kid', 'Space Explorer', 'Ninja Cat'],
+  'Expected exact 6 premade runners'
+)
+assert.deepEqual(
+  PRESET_BOARDS.map((b) => b.name),
+  ['Rainbow Board', 'Rocket Board', 'Emerald Plank', 'Pixel Dragon', 'Candy Surf', 'Star Cruiser'],
+  'Expected exact 6 premade hoverboards'
+)
+assert.equal(TRAIN_STYLES.length, 4, 'Expected 4 train styles')
+assert.deepEqual(THEME_LIST.map((t) => t.name), ['Subway City', 'Candy Express', 'Dino Jungle', 'Space Station'])
+assert.equal(SEGMENT_TYPES.length, 7)
+assert.ok(POWERUP_TYPES.length >= 6)
+
+function checkBlocks(blocks, grid, label) {
+  assert.ok(blocks.length >= 12, `${label} should have rich block detail (got ${blocks.length})`)
+  const parts = new Set()
+  for (const b of blocks) {
+    assert.ok(b.x >= grid.minX && b.x <= grid.maxX, `${label} x out of bounds: ${b.x}`)
+    assert.ok(b.y >= grid.minY && b.y <= grid.maxY, `${label} y out of bounds: ${b.y}`)
+    assert.ok(b.z >= grid.minZ && b.z <= grid.maxZ, `${label} z out of bounds: ${b.z}`)
+    assert.ok(SHAPE_IDS.has(b.shape), `${label} invalid shape: ${b.shape}`)
+    assert.ok(b.color >= 1 && b.color <= 14, `${label} invalid crayon color: ${b.color}`)
+    parts.add(inferRunnerPart(b))
+  }
+  return parts
+}
+
+for (const r of PRESET_RUNNERS) {
+  const parts = checkBlocks(r.blocks, RUNNER_GRID, r.name)
+  for (const p of ['body', 'head', 'armL', 'armR', 'legL', 'legR']) {
+    assert.ok(parts.has(p), `${r.name} missing articulated rig part ${p}`)
+  }
+}
+for (const b of PRESET_BOARDS) checkBlocks(b.blocks, BOARD_GRID, b.name)
+for (const ts of TRAIN_STYLES) {
+  assert.ok(ts.primary >= 1 && ts.primary <= 14 && ts.accent >= 1 && ts.accent <= 14)
+  assert.ok(TEXTURE_PRESET_BY_ID[ts.texture], `Train style ${ts.name} unknown texture ${ts.texture}`)
+  const tex = createThreeBlockTexture(THREE, TEXTURE_PRESET_BY_ID[ts.texture])
+  assert.equal(tex.magFilter, THREE.NearestFilter)
+  assert.equal(tex.minFilter, THREE.NearestFilter)
+  tex.dispose()
+}
+console.log(`✔ 6 premade runners (${PRESET_RUNNERS.map((r) => r.blocks.length).join('/')}), 6 hoverboards (${PRESET_BOARDS.map((b) => b.blocks.length).join('/')}), 4 train styles & 4 themes verified`)
+
+// ---------------------------------------------------------------------------
+// 2. Segment Fairness Validation
+// ---------------------------------------------------------------------------
+function courseWith(laneRows, powerups = {}) {
+  const base = createEmptyCourse(Math.max(8, laneRows.length + 2))
+  laneRows.forEach((lanes, i) => {
+    base.segments[i] = { lanes, powerup: powerups[i] || 'none', powerupLane: 1 }
+  })
+  return base
+}
+
+const allBlocked = courseWith([
+  ['empty', 'coins', 'empty'],
+  ['train', 'train', 'train'],
+])
+const blockedRes = validateCourse(allBlocked)
+assert.equal(blockedRes.valid, false, 'Must reject 3-lane full-height train block')
+assert.equal(blockedRes.errors[0].code, 'all_lanes_blocked')
+
+const allMoving = courseWith([
+  ['empty', 'coins', 'empty'],
+  ['moving_train', 'moving_train', 'moving_train'],
+])
+assert.equal(validateCourse(allMoving).valid, false, 'Must reject 3-lane moving train wall')
+
+const validMix = courseWith([
+  ['empty', 'coins', 'empty'],
+  ['train', 'low_barrier', 'high_barrier'],
+  ['ramp', 'moving_train', 'coins'],
+])
+assert.equal(validateCourse(validMix).valid, true, 'Valid mixed obstacles should pass')
+
+const badRoofGap = courseWith([
+  ['coins', 'train', 'train'],
+  ['train', 'train', 'coins'],
+])
+assert.equal(validateCourse(badRoofGap).valid, false, 'Must reject 2-lane wall jump from lane 0 to lane 2')
+
+const goodRoofHop = courseWith([
+  ['ramp', 'empty', 'coins'],
+  ['train', 'low_barrier', 'empty'],
+  ['train', 'coins', 'empty'],
+  ['empty', 'coins', 'empty'],
+])
+assert.equal(validateCourse(goodRoofHop).valid, true, 'Ramp -> train roof continuity should pass')
+
+const jetpackWall = courseWith(
+  [
+    ['coins', 'coins', 'coins'],
+    ['train', 'train', 'train'],
+    ['moving_train', 'train', 'moving_train'],
+    ['train', 'train', 'empty'],
+  ],
+  { 0: 'jetpack' }
+)
+assert.equal(validateCourse(jetpackWall).valid, true, 'Jetpack flight should allow flying over train walls')
+
+for (const pc of PRESET_COURSES) {
+  const res = validateCourse(pc)
+  assert.equal(res.valid, true, `Premade course ${pc.name} must be fair: ${JSON.stringify(res.errors)}`)
+}
+
+const rng = makeRng(42)
+let prev = null
+for (let i = 0; i < 40; i++) {
+  const seg = generateEndlessSegment(rng, prev, i / 40)
+  const testCourse = courseWith([prev ? prev.lanes : ['empty', 'empty', 'empty'], seg.lanes])
+  assert.equal(validateCourse(testCourse).valid, true, `Endless generated segment ${i} must be fair`)
+  prev = seg
+}
+console.log(`✔ Segment fairness validation verified (${PRESET_COURSES.length} premade courses + 40 endless segments + unfair walls rejected)`)
+
+// ---------------------------------------------------------------------------
+// 3. Ramp / Roof Height Transitions, Landing, Falling & Coyote Time
+// ---------------------------------------------------------------------------
+const rampOb = { id: 'r1', type: 'ramp', lane: 1, s: 30, length: TRAIN_LENGTH }
+const frontS = 30 - TRAIN_LENGTH / 2
+const s0 = getObstacleSurfaceAt(rampOb, frontS)
+const sMid = getObstacleSurfaceAt(rampOb, frontS + RAMP_LENGTH / 2)
+const sTop = getObstacleSurfaceAt(rampOb, frontS + RAMP_LENGTH)
+const sRoof = getObstacleSurfaceAt(rampOb, 30)
+assert.equal(s0.height, 0, 'Ramp starts at ground height 0')
+assert.ok(Math.abs(sMid.height - TRAIN_HEIGHT / 2) < 1e-6, 'Ramp midpoint must be half train height')
+assert.equal(sTop.height, TRAIN_HEIGHT, 'Ramp top must equal train roof height')
+assert.equal(sRoof.kind, 'roof')
+
+function mockTrack(obstacles = [], coins = [], powerups = [], finishS = null) {
+  return {
+    obstacles,
+    coins,
+    powerups,
+    finishS,
+    updateMoving(dt) {
+      for (const o of obstacles) if (o.type === 'moving_train' && !o.destroyed) o.s -= 7.5 * dt
+    },
+    getObstaclesInRange: (a, b) => obstacles.filter((o) => !o.destroyed && o.s + TRAIN_LENGTH / 2 >= a && o.s - TRAIN_LENGTH / 2 <= b),
+    getCoinsInRange: (a, b) => coins.filter((c) => !c.collected && c.s >= a && c.s <= b),
+    getPowerupsInRange: (a, b) => powerups.filter((p) => !p.collected && p.s >= a && p.s <= b),
+  }
+}
+
+// Run straight up a ramp train onto its roof, then off the back edge.
+const rampSim = createRunnerState()
+const rampTrack = mockTrack([{ ...rampOb }])
+let sawRamp = false
+let wasOnRoof = false
+let maxRampY = 0
+let leftRoof = false
+for (let i = 0; i < 300; i++) {
+  const evs = stepRunner(rampSim, null, 1 / 60, rampTrack)
+  assert.equal(evs.some((e) => e.type === 'crash' || e.type === 'stumble'), false, 'Running up a ramp must never crash or stumble')
+  if (rampSim.groundType === 'ramp') sawRamp = true
+  if (rampSim.onGround && rampSim.groundType === 'roof') wasOnRoof = true
+  if (rampSim.y > maxRampY) maxRampY = rampSim.y
+  if (wasOnRoof && rampSim.distance > 30 + TRAIN_LENGTH / 2 && !rampSim.onGround) {
+    leftRoof = true
+  }
+  if (leftRoof && rampSim.onGround && rampSim.groundType === 'ground') break
+}
+assert.ok(wasOnRoof, 'Runner should stand on the train roof after the ramp')
+assert.ok(sawRamp, 'Runner should transition onto ramp surface')
+assert.ok(Math.abs(maxRampY - TRAIN_HEIGHT) < 0.05, `Runner should reach roof height ${TRAIN_HEIGHT}, got ${maxRampY}`)
+assert.ok(leftRoof, 'Runner should run off the back roof edge and become airborne')
+assert.equal(rampSim.groundType, 'ground', 'Runner should land safely back on the ground')
+
+// Jump onto a stationary train roof using Super Sneakers.
+const jumpSim = createRunnerState({ sneakersTimer: 9 })
+const trainOb = { id: 't1', type: 'train', lane: 1, s: 32, length: TRAIN_LENGTH }
+const jumpTrack = mockTrack([trainOb])
+let roofLanded = false
+let sneakersJumped = false
+for (let i = 0; i < 240; i++) {
+  if (!sneakersJumped && jumpSim.distance >= 22.2) {
+    requestJump(jumpSim)
+    sneakersJumped = true
+  }
+  const evs = stepRunner(jumpSim, null, 1 / 60, jumpTrack)
+  if (evs.some((e) => e.type === 'land_roof')) roofLanded = true
+  if (roofLanded) break
+}
+assert.ok(roofLanded, 'Super Sneakers jump should land on stationary train roof')
+assert.ok(Math.abs(jumpSim.y - TRAIN_HEIGHT) < 0.05, 'Runner should stand at exact train roof height')
+
+// Roof-hop across a gap onto a following train.
+const hopSim = createRunnerState({ y: TRAIN_HEIGHT, onGround: true, distance: 28 })
+const hopTrack = mockTrack([
+  { id: 'h1', type: 'train', lane: 1, s: 30, length: TRAIN_LENGTH },
+  { id: 'h2', type: 'train', lane: 1, s: 45, length: TRAIN_LENGTH },
+])
+let hopped = false
+let hopJumped = false
+for (let i = 0; i < 200; i++) {
+  if (!hopJumped && hopSim.distance >= 33.2) {
+    requestJump(hopSim)
+    hopJumped = true
+  }
+  const evs = stepRunner(hopSim, null, 1 / 60, hopTrack)
+  if (evs.some((e) => e.type === 'land_roof' && hopSim.distance > 40)) {
+    hopped = true
+    break
+  }
+}
+assert.ok(hopped, 'Runner should roof-hop across adjacent train gap and land on following roof')
+console.log('✔ Ramp climbing, roof landing, roof-hopping & fall transitions verified')
+
+// ---------------------------------------------------------------------------
+// 4. Obstacles, Stumble + Owl Inspector, Hoverboard Shield & Finish Gate
+// ---------------------------------------------------------------------------
+// Head-on crash into stationary train front.
+const crashSim = createRunnerState()
+const crashTrack = mockTrack([{ id: 'c1', type: 'train', lane: 1, s: 8, length: TRAIN_LENGTH }])
+for (let i = 0; i < 90 && crashSim.status === 'running'; i++) stepRunner(crashSim, null, 1 / 60, crashTrack)
+assert.equal(crashSim.status, 'gameover')
+assert.equal(crashSim.endReason, 'crash')
+
+// Hoverboard shield saves head-on crash + explodes nearby obstacles.
+const shieldSim = createRunnerState({ boards: 1 })
+assert.equal(activateHoverboard(shieldSim), true)
+assert.equal(shieldSim.boards, 0)
+const shieldTrack = mockTrack([
+  { id: 's1', type: 'train', lane: 1, s: 8, length: TRAIN_LENGTH },
+  { id: 's2', type: 'low_barrier', lane: 0, s: 10, length: 0.5 },
+])
+for (let i = 0; i < 90 && !shieldTrack.obstacles[0].destroyed; i++) stepRunner(shieldSim, null, 1 / 60, shieldTrack)
+assert.equal(shieldSim.status, 'running', 'Hoverboard shield must save the run from a head-on crash')
+assert.equal(shieldSim.boardActive, false, 'Shield consumes the active hoverboard')
+assert.equal(shieldTrack.obstacles[0].destroyed, true, 'Crash obstacle should be destroyed')
+const extraCleared = explodeNearbyObstacles(shieldTrack, shieldSim.distance, 14)
+assert.ok(Array.isArray(extraCleared))
+
+// Side-scrape stumble brings Owl Inspector close; second stumble gets caught.
+const sideSim = createRunnerState()
+const sideTrack = mockTrack([{ id: 'side1', type: 'train', lane: 2, s: 10, length: TRAIN_LENGTH }])
+let stumbledOnce = false
+for (let i = 0; i < 120; i++) {
+  if (i === 28) switchLane(sideSim, 1) // attempt to move into train side while alongside
+  const evs = stepRunner(sideSim, null, 1 / 60, sideTrack)
+  if (evs.some((e) => e.type === 'stumble')) {
+    stumbledOnce = true
+    break
+  }
+}
+assert.ok(stumbledOnce, 'Side-scraping a train must trigger a stumble')
+assert.equal(sideSim.chaserClose, 1, 'First stumble must bring Owl Inspector close')
+assert.equal(sideSim.status, 'running', 'First stumble must not end the run')
+sideSim.invincibleTimer = 0
+sideSim.stumbleTimer = 0
+const second = stepRunner(sideSim, null, 1 / 60, mockTrack([{ id: 'b2', type: 'low_barrier', lane: sideSim.lane, s: sideSim.distance + 0.1, length: 0.5 }]))
+assert.equal(sideSim.status, 'gameover', 'Second stumble while Owl Inspector is close must end the run')
+assert.equal(sideSim.endReason, 'caught')
+
+// Low barrier jump clears; high barrier roll ducks under.
+const lowJumpSim = createRunnerState()
+const lowTrack = mockTrack([{ id: 'lb', type: 'low_barrier', lane: 1, s: 6, length: 0.5 }])
+let lowHit = false
+for (let i = 0; i < 80; i++) {
+  if (i === 18) requestJump(lowJumpSim)
+  const evs = stepRunner(lowJumpSim, null, 1 / 60, lowTrack)
+  if (evs.some((e) => e.type === 'stumble' || e.type === 'crash')) lowHit = true
+}
+assert.equal(lowHit, false, 'Jumping clears low barrier')
+assert.equal(lowJumpSim.status, 'running')
+
+const rollSim = createRunnerState()
+const highTrack = mockTrack([{ id: 'hb', type: 'high_barrier', lane: 1, s: 6, length: 0.5 }])
+let rollHit = false
+for (let i = 0; i < 80; i++) {
+  if (i === 18) requestRoll(rollSim)
+  const evs = stepRunner(rollSim, null, 1 / 60, highTrack)
+  if (evs.some((e) => e.type === 'stumble' || e.type === 'crash')) rollHit = true
+}
+assert.equal(rollHit, false, 'Rolling ducks under high barrier')
+assert.equal(rollSim.status, 'running')
+
+// Moving oncoming train approaches faster than stationary track scroll.
+const movTrack = mockTrack([{ id: 'mt', type: 'moving_train', lane: 0, s: 40, length: TRAIN_LENGTH }])
+const movSim = createRunnerState()
+const startS = movTrack.obstacles[0].s
+stepRunner(movSim, null, 0.1, movTrack)
+assert.ok(movTrack.obstacles[0].s < startS - 0.3, 'Moving train must roll toward the player')
+
+// My Course finish gate.
+const finTrack = createTrack({ mode: 'course', course: PRESET_COURSES[0], seed: 7 })
+const finSim = createRunnerState({ distance: finTrack.finishS - 0.1 })
+stepRunner(finSim, null, 1 / 60, finTrack)
+assert.equal(finSim.status, 'finished')
+console.log('✔ Head-on crash, hoverboard shield save/explosion, stumble + Owl Inspector chaser, barriers & finish gate verified')
+
+// ---------------------------------------------------------------------------
+// 5. Lossless EDITSURF1: Share Codes (incl. embedded custom AI textures)
+// ---------------------------------------------------------------------------
+const sortBlocks = (arr) => [...arr].sort((a, b) => a.x - b.x || a.y - b.y || a.z - b.z)
+
+for (const r of PRESET_RUNNERS) {
+  const code = encodeSurfShareCode({ kind: 'runner', name: r.name, theme: 'city', runner: r.blocks })
+  assert.ok(code.startsWith('EDITSURF1:'))
+  const dec = decodeSurfShareCode(code)
+  assert.equal(dec.ok, true, `Failed to decode runner ${r.name}`)
+  assert.deepEqual(sortBlocks(dec.pack.runner), sortBlocks(r.blocks))
+}
+for (const b of PRESET_BOARDS) {
+  const code = encodeSurfShareCode({ kind: 'board', name: b.name, theme: 'candy', board: b.blocks })
+  const dec = decodeSurfShareCode(code)
+  assert.equal(dec.ok, true)
+  assert.deepEqual(sortBlocks(dec.pack.board), sortBlocks(b.blocks))
+}
+for (const c of PRESET_COURSES) {
+  const code = encodeSurfShareCode({ kind: 'course', name: c.name, theme: c.theme, course: c })
+  const dec = decodeSurfShareCode(code)
+  assert.equal(dec.ok, true)
+  assert.deepEqual(dec.pack.course.segments, c.segments)
+}
+
+const customTex = generateLocalAiTexture('emerald dragon scales', 'Tester')
+const fullPack = {
+  kind: 'pack',
+  name: 'Dragon Surf Pack',
+  theme: 'dino',
+  author: 'Alice',
+  runner: normalizeStudioBlocks([
+    { x: 0, y: 6, z: 0, shape: 'box', color: 3, rot: 0, texture: customTex.key, part: 'head' },
+    { x: 0, y: 4, z: 0, shape: 'box', color: 3, rot: 0, texture: 'leaves', part: 'body' },
+    { x: -2, y: 4, z: 0, shape: 'box', color: 4, rot: 0, part: 'armL' },
+    { x: 2, y: 4, z: 0, shape: 'box', color: 4, rot: 0, part: 'armR' },
+    { x: -1, y: 1, z: 0, shape: 'box', color: 2, rot: 0, part: 'legL' },
+    { x: 1, y: 1, z: 0, shape: 'box', color: 2, rot: 0, part: 'legR' },
+  ], RUNNER_GRID),
+  board: PRESET_BOARDS[0].blocks,
+  train: TRAIN_STYLES[2],
+  course: PRESET_COURSES[1],
+  customTextures: { [customTex.key]: customTex },
+}
+const fullCode = encodeSurfShareCode(fullPack, fullPack.customTextures)
+const importCache = {}
+const fullDec = decodeSurfShareCode(fullCode, importCache)
+assert.equal(fullDec.ok, true)
+assert.deepEqual(sortBlocks(fullDec.pack.runner), sortBlocks(fullPack.runner))
+assert.deepEqual(sortBlocks(fullDec.pack.board), sortBlocks(fullPack.board))
+assert.equal(fullDec.pack.train.styleId, 'dino')
+assert.deepEqual(fullDec.pack.course.segments, fullPack.course.segments)
+assert.ok(importCache[customTex.key], 'Embedded custom AI texture must be imported on decode')
+assert.deepEqual(importCache[customTex.key].rows, customTex.rows)
+assert.equal(decodeSurfShareCode('EDITCRAFT1:abc').ok, false, 'Must reject EDITCRAFT1 prefix')
+assert.equal(decodeSurfShareCode('EDITSURF1:!!!not-base64').ok, false, 'Must reject malformed payload')
+console.log('✔ Lossless EDITSURF1: share-code round-trips verified (6 runners, 6 boards, 4 courses, full AI-textured pack)')
+
+// ---------------------------------------------------------------------------
+// 6. Deterministic Offline AI Generator + Exact Backend API Contract
+// ---------------------------------------------------------------------------
+for (const kind of ['pack', 'runner', 'board', 'train', 'course']) {
+  for (const theme of ['auto', 'city', 'candy', 'dino', 'space']) {
+    const a = generateLocalSurf('pink candy cat surfer with rainbow rocket board', kind, theme, 'Kid')
+    const b = generateLocalSurf('pink candy cat surfer with rainbow rocket board', kind, theme, 'Kid')
+    assert.deepEqual(a, b, `Offline AI (${kind}/${theme}) must be deterministic`)
+    assert.ok(THEME_IDS.has(a.theme))
+    if (a.runner) assert.ok(a.runner.length >= 20)
+    if (a.board) assert.ok(a.board.length >= 10)
+    if (a.train) assert.ok(a.train.primary >= 1 && a.train.primary <= 14)
+    if (a.course) assert.equal(validateCourse(a.course).valid, true, `AI course (${theme}) must be fair`)
+  }
+}
+
+// Mock fetch + localStorage to verify exact /api/v1/surf/* backend contract.
+const calls = []
+const storeMap = new Map()
+globalThis.localStorage = {
+  getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+  setItem: (k, v) => storeMap.set(k, String(v)),
+  removeItem: (k) => storeMap.delete(k),
+}
+const origFetch = globalThis.fetch
+globalThis.fetch = async (url, opts = {}) => {
+  const body = opts.body ? JSON.parse(opts.body) : null
+  calls.push({ url, method: opts.method, headers: opts.headers, body })
+  const path = String(url)
+  let payload = {}
+  if (path.endsWith('/auth/device')) payload = { token: 'tok_surf_123', player_id: 'p1' }
+  else if (path.endsWith('/surf/ai/build')) {
+    payload = {
+      available: true,
+      source: 'deepseek',
+      name: 'Server Bot',
+      kind: 'runner',
+      theme: 'space',
+      pack: { runner: [{ x: 0, y: 4, z: 0, shape: 'box', color: 2 }, { x: 0, y: 6, z: 0, shape: 'box', color: 14 }] },
+    }
+  } else if (path.endsWith('/surf/world/feed')) payload = { items: [] }
+  else payload = { id: 'online-1', ok: true }
+  return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
+}
+
+try {
+  const aiRes = await requestAiSurf({ prompt: 'space robot', kind: 'runner', theme: 'space', displayName: 'Tester' })
+  assert.equal(aiRes.ok, true)
+  assert.equal(aiRes.available, true)
+  assert.equal(aiRes.pack.runner.length, 2)
+
+  await publishSurfPack({ name: 'My Pack', authorName: 'Tester', theme: 'city', kind: 'pack', pack: fullPack })
+  await fetchSurfWorldFeed({ sort: 'likes', theme: 'candy', limit: 12, offset: 4 })
+  await likeSurfItem('online-1')
+  await unlikeSurfItem('online-1')
+  await deleteSurfItem('online-1')
+
+  const byPath = (suffix) => calls.find((c) => c.url.endsWith(suffix))
+  assert.equal(byPath('/api/v1/auth/device').body.game, 'editsurf')
+  assert.deepEqual(byPath('/api/v1/surf/ai/build').body, { prompt: 'space robot', kind: 'runner', theme: 'space' })
+  assert.equal(byPath('/api/v1/surf/ai/build').headers.Authorization, 'Bearer tok_surf_123')
+  const pub = byPath('/api/v1/surf/world/publish').body
+  assert.equal(pub.name, 'My Pack')
+  assert.equal(pub.authorName, 'Tester')
+  assert.equal(pub.theme, 'city')
+  assert.equal(pub.kind, 'pack')
+  assert.ok(pub.pack)
+  assert.deepEqual(byPath('/api/v1/surf/world/feed').body, { sort: 'likes', theme: 'candy', limit: 12, offset: 4 })
+  assert.deepEqual(byPath('/api/v1/surf/world/like').body, { id: 'online-1' })
+  assert.deepEqual(byPath('/api/v1/surf/world/unlike').body, { id: 'online-1' })
+  assert.deepEqual(byPath('/api/v1/surf/world/delete').body, { id: 'online-1' })
+  assert.ok(storeMap.has(SURF_DEVICE_STORAGE_KEY))
+} finally {
+  globalThis.fetch = origFetch
+  delete globalThis.localStorage
+}
+console.log('✔ Deterministic offline AI (25 kind×theme combos) & exact /api/v1/surf/* contract verified')
+
+console.log('=== ALL EDITSURF 3D CHECKS PASSED ===')

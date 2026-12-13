@@ -854,6 +854,97 @@ export function resolveTextureDef(textureKey, colorIdx = 1, customTextures = nul
   return buildCrayonTextureDef(colorIdx)
 }
 
+// ============================================================================
+// Hue-Preserving Luminance Tint Baker (for neutral structural presets)
+// ============================================================================
+export const TINTABLE_TEXTURE_IDS = new Set([
+  'wool',
+  'metal_plate',
+  'space_hull',
+  'checker',
+  'cobble',
+  'stone_brick',
+  'snow',
+])
+
+function srgbChannelToLinear(v) {
+  const c = Math.max(0, Math.min(1, v / 255))
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+}
+
+function linearChannelToSrgb(v) {
+  const c = Math.max(0, Math.min(1, v))
+  const s = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055
+  return Math.max(0, Math.min(255, Math.round(s * 255)))
+}
+
+function hexToLinearRgb(hex) {
+  const { r, g, b } = hexToRgb(hex)
+  return [srgbChannelToLinear(r), srgbChannelToLinear(g), srgbChannelToLinear(b)]
+}
+
+function linearLuminance([r, g, b]) {
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+const tintedDefCache = new Map()
+
+/**
+ * Bakes a crayon/hex color directly into a neutral preset's 16×16 pixel grid by
+ * scaling the target linear RGB by each pixel's relative luminance. The resulting
+ * texture carries the final color (so materials must use pure white `0xffffff`).
+ * Fixed-color presets (red_brick, oak_plank, grass, gold_block, etc.) return unchanged.
+ */
+export function buildTintedTextureDef(texDef, targetHex) {
+  if (!texDef || !TINTABLE_TEXTURE_IDS.has(texDef.id)) return texDef
+  const cleanHex = normalizeHexColor(targetHex)
+  if (!cleanHex) return texDef
+  const cacheKey = `${texDef.id}|${cleanHex}`
+  if (tintedDefCache.has(cacheKey)) return tintedDefCache.get(cacheKey)
+
+  const grid = compileTextureRows(texDef)
+  if (!grid) return texDef
+
+  const targetLin = hexToLinearRgb(cleanHex)
+  const baseLin = hexToLinearRgb(texDef.primaryColor || '#f8fafc')
+  const baseLuma = Math.max(0.08, linearLuminance(baseLin))
+
+  const outGrid = grid.map((row) =>
+    row.map((hex) => {
+      const lin = hexToLinearRgb(hex)
+      const luma = linearLuminance(lin)
+      if (texDef.id === 'checker') {
+        if (luma > 0.45) return luma > 0.85 ? '#ffffff' : '#e2e8f0'
+        const scale = 0.82 + Math.min(1, luma / 0.08) * 0.12
+        return rgbToHex(
+          linearChannelToSrgb(targetLin[0] * scale),
+          linearChannelToSrgb(targetLin[1] * scale),
+          linearChannelToSrgb(targetLin[2] * scale)
+        )
+      }
+      const ratio = Math.max(0.36, Math.min(1.24, luma / baseLuma))
+      return rgbToHex(
+        linearChannelToSrgb(targetLin[0] * ratio),
+        linearChannelToSrgb(targetLin[1] * ratio),
+        linearChannelToSrgb(targetLin[2] * ratio)
+      )
+    })
+  )
+
+  const packed = gridToPaletteRows(outGrid)
+  const tinted = {
+    ...texDef,
+    id: `${texDef.id}|${cleanHex}`,
+    name: `${texDef.name} (${cleanHex})`,
+    primaryColor: cleanHex,
+    palette: packed.palette,
+    rows: packed.rows,
+    tintedFrom: texDef.id,
+  }
+  tintedDefCache.set(cacheKey, tinted)
+  return tinted
+}
+
 export function getTextureLabel(textureKey, colorIdx = 1, customTextures = null) {
   const clean = sanitizeTextureId(textureKey)
   if (clean) {

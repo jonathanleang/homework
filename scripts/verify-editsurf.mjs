@@ -55,7 +55,16 @@ import {
 import { createTrack } from '../src/lib/editsurf/track.js'
 import { encodeSurfShareCode, decodeSurfShareCode } from '../src/lib/editsurf/share.js'
 import { generateLocalSurf } from '../src/lib/editsurf/aiFallback.js'
-import { generateLocalAiTexture, createThreeBlockTexture, TEXTURE_PRESET_BY_ID } from '../src/lib/editcraft/blockTextures.js'
+import {
+  generateLocalAiTexture,
+  createThreeBlockTexture,
+  TEXTURE_PRESET_BY_ID,
+  TINTABLE_TEXTURE_IDS,
+  buildTintedTextureDef,
+  buildCrayonTextureDef,
+  compileTextureRows,
+} from '../src/lib/editcraft/blockTextures.js'
+import { COLORS } from '../src/lib/editdash/palette.js'
 import { SHAPE_IDS } from '../src/lib/editcraft/shapes.js'
 import {
   requestAiSurf,
@@ -146,6 +155,74 @@ for (const ts of TRAIN_STYLES) {
   tex.dispose()
 }
 console.log(`✔ 6 premade runners (${PRESET_RUNNERS.map((r) => r.blocks.length).join('/')}), 6 hoverboards (${PRESET_BOARDS.map((b) => b.blocks.length).join('/')}), 4 train styles & 4 themes verified`)
+
+// ---------------------------------------------------------------------------
+// 1b. Color Fidelity: Crayon Swatches, Tinted Neutral Presets & Theme Palettes
+// ---------------------------------------------------------------------------
+{
+  const avgRgb = (def) => {
+    const grid = compileTextureRows(def)
+    let r = 0, g = 0, b = 0, n = 0
+    for (const row of grid) {
+      for (const hex of row) {
+        r += parseInt(hex.slice(1, 3), 16)
+        g += parseInt(hex.slice(3, 5), 16)
+        b += parseInt(hex.slice(5, 7), 16)
+        n++
+      }
+    }
+    return [r / n, g / n, b / n]
+  }
+
+  for (let c = 1; c <= 14; c++) {
+    const [r, g, b] = avgRgb(buildCrayonTextureDef(c))
+    const tr = parseInt(COLORS[c].slice(1, 3), 16)
+    const tg = parseInt(COLORS[c].slice(3, 5), 16)
+    const tb = parseInt(COLORS[c].slice(5, 7), 16)
+    assert.ok(Math.abs(r - tr) < 24 && Math.abs(g - tg) < 24 && Math.abs(b - tb) < 24, `Crayon ${c} (${COLORS[c]}) must stay faithful to its swatch`)
+  }
+
+  const brownWool = buildTintedTextureDef(TEXTURE_PRESET_BY_ID.wool, COLORS[12])
+  const [br, bg, bb] = avgRgb(brownWool)
+  assert.ok(br > bg && bg > bb && br > 110, `Brown wool (Owl Inspector) must be warm brown, got ${[br, bg, bb]}`)
+
+  const pinkWool = buildTintedTextureDef(TEXTURE_PRESET_BY_ID.wool, COLORS[11])
+  const [pr, pg, pb] = avgRgb(pinkWool)
+  assert.ok(pr > 200 && pb > 120 && pr > pg + 60, `Pink wool (Candy) must be vivid pink, got ${[pr, pg, pb]}`)
+
+  const blueMetal = buildTintedTextureDef(TEXTURE_PRESET_BY_ID.metal_plate, COLORS[2])
+  const [mr, mg, mb] = avgRgb(blueMetal)
+  assert.ok(mb > 170 && mb > mr + 70 && mg > mr, `Blue metal_plate (Metro train) must be vivid blue, got ${[mr, mg, mb]}`)
+
+  const yellowBrick = buildTintedTextureDef(TEXTURE_PRESET_BY_ID.stone_brick, COLORS[4])
+  const [yr, yg, yb] = avgRgb(yellowBrick)
+  assert.ok(yr > 190 && yg > 160 && yb < 130, `Yellow stone_brick must be sunny yellow (not olive/grey), got ${[yr, yg, yb]}`)
+
+  const orangeChecker = buildTintedTextureDef(TEXTURE_PRESET_BY_ID.checker, COLORS[9])
+  const checkerGrid = compileTextureRows(orangeChecker)
+  assert.ok(checkerGrid.flat().includes('#ffffff'), 'Orange checker must keep crisp white squares')
+  const [ocr, ocg, ocb] = avgRgb(orangeChecker)
+  assert.ok(ocr > ocb + 60 && ocg > ocb, 'Orange checker dark squares must be orange, not black/grey')
+
+  for (const fixedId of ['red_brick', 'gold_block', 'emerald', 'grass', 'leaves', 'oak_plank']) {
+    const fixed = TEXTURE_PRESET_BY_ID[fixedId]
+    assert.equal(buildTintedTextureDef(fixed, COLORS[11]), fixed, `Fixed-color preset ${fixedId} must not be recolored`)
+  }
+  for (const tid of TINTABLE_TEXTURE_IDS) {
+    assert.ok(TEXTURE_PRESET_BY_ID[tid], `Tintable preset ${tid} must exist`)
+  }
+
+  for (const t of THEME_LIST) {
+    const lum = (hexNum) => {
+      const r = (hexNum >> 16) & 255, g = (hexNum >> 8) & 255, b = hexNum & 255
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    assert.ok(lum(t.ground) > 65, `${t.name} ground must be bright and cheerful, not a dark charcoal void`)
+    assert.ok(typeof t.sidewalk === 'number', `${t.name} must define a sidewalk accent color`)
+  }
+  assert.equal(THEME_LIST.find((t) => t.id === 'dino').sky, 0x7dd3fc, 'Dino Jungle must have a sunny blue sky')
+}
+console.log('✔ Color fidelity verified (14 crayon swatches, hue-preserved tinted presets, fixed presets, bright theme palettes)')
 
 // ---------------------------------------------------------------------------
 // 2. Segment Fairness Validation

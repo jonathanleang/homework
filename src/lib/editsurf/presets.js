@@ -195,7 +195,7 @@ function buildEmeraldPlank() {
   const out = []
   for (let z = -3; z <= 3; z++) {
     for (let x = -1; x <= 1; x++) {
-      out.push(rb(x, 0, z, 'box', 3, { texture: Math.abs(x) === 1 ? 'emerald' : 'oak_plank' }))
+      out.push(rb(x, 0, z, 'box', 3, { texture: 'emerald' }))
     }
   }
   out.push(rb(0, 1, 0, 'sphere', 3, { texture: 'emerald' }))
@@ -207,7 +207,7 @@ function buildPixelDragon() {
   const out = []
   for (let z = -3; z <= 3; z++) {
     for (let x = -1; x <= 1; x++) {
-      out.push(rb(x, 0, z, 'box', 3, { texture: 'leaves' }))
+      out.push(rb(x, 0, z, 'box', x === 0 ? 13 : 3, x === 0 ? {} : { texture: 'leaves' }))
     }
   }
   out.push(rb(-1, 1, 2, 'cone', 4), rb(1, 1, 2, 'cone', 4))
@@ -266,7 +266,7 @@ export const TRAIN_STYLES = [
     primary: 2,
     accent: 4,
     texture: 'metal_plate',
-    roofTexture: 'carbon',
+    roofTexture: 'metal_plate',
     windowColor: 6,
   },
   {
@@ -288,8 +288,8 @@ export const TRAIN_STYLES = [
     primary: 3,
     accent: 9,
     texture: 'cobble',
-    roofTexture: 'leaves',
-    windowColor: 4,
+    roofTexture: 'metal_plate',
+    windowColor: 6,
   },
   {
     id: 'astro',
@@ -299,7 +299,7 @@ export const TRAIN_STYLES = [
     primary: 14,
     accent: 10,
     texture: 'space_hull',
-    roofTexture: 'circuit',
+    roofTexture: 'space_hull',
     windowColor: 6,
   },
 ]

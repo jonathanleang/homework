@@ -6,9 +6,11 @@
   import {
     TEXTURE_PRESETS,
     TEXTURE_PRESET_BY_ID,
+    TINTABLE_TEXTURE_IDS,
     QUICK_PRESET_IDS,
     QUICK_TEXTURE_PROMPTS,
     buildCrayonTextureDef,
+    buildTintedTextureDef,
     resolveTextureDef,
     getTextureLabel,
     makeTexturePreviewDataUrl,
@@ -153,7 +155,9 @@
   let toastMsg = ''
   let toastTimer = null
 
-  $: activeTexDef = resolveTextureDef(selectedTexture, selectedColor, state.customTextures)
+  $: activeTexDef = TINTABLE_TEXTURE_IDS.has(selectedTexture)
+    ? buildTintedTextureDef(TEXTURE_PRESET_BY_ID[selectedTexture], COLORS[selectedColor] || '#42a5f5')
+    : resolveTextureDef(selectedTexture, selectedColor, state.customTextures)
   $: activeTexThumb = makeTexturePreviewDataUrl(activeTexDef)
   $: activeTexLabel = getTextureLabel(selectedTexture, selectedColor, state.customTextures)
   $: courseValidation = validateCourse(courseDraft)

@@ -21,6 +21,7 @@ import {
   createThreeBlockTexture,
   normalizeCustomTexture,
   sanitizeTextureId,
+  pxHash,
 } from '../editcraft/blockTextures.js'
 import {
   LANE_X,
@@ -34,7 +35,7 @@ import {
   THEME_BY_ID,
   POWERUP_BY_ID,
 } from './constants.js'
-import { RUNNER_GRID, BOARD_GRID, inferRunnerPart } from './presets.js'
+import { RUNNER_GRID, BOARD_GRID, RUNNER_PIVOTS, inferRunnerPart } from './presets.js'
 
 const TRAIN_HALF = TRAIN_LENGTH / 2
 const RAMP_HALF = RAMP_LENGTH / 2
@@ -108,7 +109,25 @@ class SurfMaterialCache {
     }
   }
 
-  getTexture(colorIdx, textureKey = '') {
+  getTexture(colorIdx, textureKey = '', hexOverride = '') {
+    const cleanHex = /^#[0-9a-fA-F]{6}$/.test(hexOverride) ? hexOverride.toLowerCase() : ''
+    const isPlain = !textureKey || textureKey === 'crayon' || textureKey === 'plain'
+    if (cleanHex && isPlain) {
+      const key = `hex:${cleanHex}`
+      if (!this.textures.has(key)) {
+        const base = lightenHex(cleanHex, 0.02)
+        const hi = lightenHex(cleanHex, 0.16)
+        const lo = darkenHex(cleanHex, 0.16)
+        const grid = Array.from({ length: 16 }, (_, y) =>
+          Array.from({ length: 16 }, (_, x) => {
+            const h = pxHash(x, y, 7)
+            return h > 0.78 ? hi : h < 0.22 ? lo : base
+          })
+        )
+        this.textures.set(key, createThreeBlockTexture(THREE, { id: key, palette: [base, hi, lo], rows: grid.map((r) => r.map((c) => (c === base ? '0' : c === hi ? '1' : '2')).join('')) }))
+      }
+      return this.textures.get(key)
+    }
     const def = resolveTextureDef(textureKey, colorIdx || 1, this.customTextures)
     const key = def?.isCrayon
       ? `crayon:${def.defaultColor || colorIdx || 1}`
@@ -123,10 +142,11 @@ class SurfMaterialCache {
 
   getMaterial(colorIdx, textureKey = '', opts = {}) {
     const c = clampColorIndex(colorIdx) || 1
-    const key = `${c}|${textureKey || ''}|${opts.emissive || 0}|${opts.transparent ? opts.opacity : 1}`
+    const hex = typeof opts.hex === 'string' ? opts.hex.toLowerCase() : ''
+    const key = `${c}|${textureKey || ''}|${hex}|${opts.emissive || 0}|${opts.transparent ? opts.opacity : 1}`
     if (!this.materials.has(key)) {
       const mat = new THREE.MeshLambertMaterial({
-        map: this.getTexture(c, textureKey),
+        map: this.getTexture(c, textureKey, hex),
         flatShading: true,
       })
       if (opts.emissive) {
@@ -182,65 +202,51 @@ class SurfMaterialCache {
   }
 }
 
-function addBlockMesh(group, blk, cache, unit, centerOffset) {
+function addBlockMesh(group, blk, cache, unit, pivot) {
   const geo = cache.getGeometry(blk.shape)
-  const mat = cache.getMaterial(blk.color, blk.texture)
+  const mat = cache.getMaterial(blk.color, blk.texture, { hex: blk.hexColor })
   const mesh = new THREE.Mesh(geo, mat)
   mesh.position.set(
-    (blk.x - centerOffset.x) * unit,
-    (blk.y - centerOffset.y) * unit,
-    (blk.z - centerOffset.z) * unit
+    (blk.x - pivot.x) * unit,
+    (blk.y - pivot.y) * unit,
+    (blk.z - pivot.z) * unit
   )
   mesh.rotation.y = (blk.rot || 0) * (Math.PI / 2)
-  if (blk.shape === 'slab') mesh.scale.set(1, 1, 1)
   group.add(mesh)
   return mesh
 }
 
 /**
- * Builds an articulated runner rig from studio blocks.
+ * Builds an articulated runner rig from studio blocks using exact grid-space pivots
+ * so arms, legs, and head connect flush to the torso with zero gaps.
  */
 export function buildRunnerRig(blocks, cache) {
   const root = new THREE.Group()
   const lean = new THREE.Group()
-  const body = new THREE.Group()
-  const head = new THREE.Group()
-  const armL = new THREE.Group()
-  const armR = new THREE.Group()
-  const legL = new THREE.Group()
-  const legR = new THREE.Group()
-
   const u = RUNNER_GRID.unit
-  // Face forward (-Z) in play mode; lifted by half a block so sneakers rest on y = 0.
+
   root.rotation.y = Math.PI
   lean.position.y = u * 0.5
-  // Pivots in world units relative to feet (y = 0).
-  body.position.set(0, 0, 0)
-  head.position.set(0, 5.6 * u, 0)
-  armL.position.set(-1.55 * u, 5.2 * u, 0)
-  armR.position.set(1.55 * u, 5.2 * u, 0)
-  legL.position.set(-0.65 * u, 2.55 * u, 0)
-  legR.position.set(0.65 * u, 2.55 * u, 0)
 
-  lean.add(body, head, armL, armR, legL, legR)
+  const partGroups = {}
+  for (const [part, p] of Object.entries(RUNNER_PIVOTS)) {
+    const g = new THREE.Group()
+    g.position.set(p.x * u, p.y * u, p.z * u)
+    partGroups[part] = g
+    lean.add(g)
+  }
+  const { body, head, armL, armR, legL, legR } = partGroups
   root.add(lean)
 
-  const partGroups = { body, head, armL, armR, legL, legR }
   const list = Array.isArray(blocks) && blocks.length > 0 ? blocks : []
   for (const blk of list) {
     const part = inferRunnerPart(blk)
-    const pivot = partGroups[part] || body
-    const offset = {
-      x: 0,
-      y: part === 'head' ? 5.6 : part === 'armL' || part === 'armR' ? 5.2 : part === 'legL' || part === 'legR' ? 2.55 : 0,
-      z: 0,
-    }
-    addBlockMesh(pivot, blk, cache, u, offset)
+    addBlockMesh(partGroups[part] || body, blk, cache, u, RUNNER_PIVOTS[part] || RUNNER_PIVOTS.body)
   }
 
   // Jetpack flame cones (shown during jetpack flight)
   const flameGroup = new THREE.Group()
-  flameGroup.position.set(0, 3.6 * u, -1.35 * u)
+  flameGroup.position.set(0, -1.1 * u, -1.35 * u)
   const flameOuter = new THREE.Mesh(
     new THREE.ConeGeometry(0.22, 0.75, 8),
     cache.getBasic(0xff7a00, { opacity: 0.88 })
@@ -277,7 +283,7 @@ export function buildBoardMesh(blocks, cache) {
   const u = BOARD_GRID.unit
   const list = Array.isArray(blocks) ? blocks : []
   for (const blk of list) {
-    addBlockMesh(group, blk, cache, u, { x: 0, y: 0.5, z: 0 })
+    addBlockMesh(group, blk, cache, u, { x: 0, y: 0, z: 0 })
   }
   // Glowing hover trail ribbon behind the board (+Z)
   const trailGeo = new THREE.PlaneGeometry(1.05, 3.2)
@@ -368,17 +374,19 @@ function makeTrainMesh(kind, trainCfg, themeCfg, cache, moving = false) {
   const group = new THREE.Group()
   const primary = trainCfg?.primary ?? themeCfg.trainPrimary
   const accent = trainCfg?.accent ?? themeCfg.trainAccent
+  const primaryHex = trainCfg?.primaryHex || ''
+  const accentHex = trainCfg?.accentHex || ''
   const tex = trainCfg?.texture || themeCfg.trainTexture
   const roofTex = trainCfg?.roofTexture || 'carbon'
 
   const bodyLen = kind === 'ramp' ? TRAIN_LENGTH - RAMP_LENGTH : TRAIN_LENGTH
   const bodyZ = kind === 'ramp' ? -RAMP_HALF : 0
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH, TRAIN_HEIGHT - 0.22, bodyLen), cache.getMaterial(primary, tex))
+  const body = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH, TRAIN_HEIGHT - 0.22, bodyLen), cache.getMaterial(primary, tex, { hex: primaryHex }))
   body.position.set(0, (TRAIN_HEIGHT - 0.22) / 2, bodyZ)
   group.add(body)
 
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH - 0.16, 0.22, bodyLen - 0.08), cache.getMaterial(accent, roofTex))
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH - 0.16, 0.22, bodyLen - 0.08), cache.getMaterial(accent, roofTex, { hex: accentHex }))
   roof.position.set(0, TRAIN_HEIGHT - 0.11, bodyZ)
   group.add(roof)
 
@@ -1269,7 +1277,7 @@ export class EditSurfWorld3D {
     if (!this.runnerRig) return
     const u = this.runnerRig.userData
     this.runnerSlot.position.set(state.x, state.y, 0)
-    this.boardSlot.position.set(state.x, state.y - 0.12, 0.05)
+    this.boardSlot.position.set(state.x, state.y - 0.17, 0.05)
 
     const laneDelta = LANE_X[state.lane] - state.x
     u.lean.rotation.z = THREE.MathUtils.lerp(u.lean.rotation.z, -laneDelta * 0.22, Math.min(1, dt * 10))

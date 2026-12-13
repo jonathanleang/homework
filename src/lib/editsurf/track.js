@@ -155,7 +155,13 @@ function spawnSegment(track, seg, startS, rng, idFn, skyCoins = false) {
       addCoin(track, lane, midS + 1.8, 0.6, idFn)
     } else if (type === 'coins') {
       for (let k = 0; k < 6; k++) {
-        addCoin(track, lane, startS + 1.8 + k * 1.55, 0.95, idFn)
+        const t = k / 5
+        const y = seg.coinHeight === 'high'
+          ? 2.2 + Math.sin(t * Math.PI) * 0.8
+          : seg.coinHeight === 'arc'
+            ? 0.95 + Math.sin(t * Math.PI) * 1.25
+            : 0.95
+        addCoin(track, lane, startS + 1.8 + k * 1.55, y, idFn)
       }
     } else if (type === 'empty' && rng() < 0.3) {
       addCoin(track, lane, midS, 0.95, idFn)

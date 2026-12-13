@@ -22,6 +22,7 @@
     POWERUP_BY_ID,
     MIN_COURSE_SEGMENTS,
     MAX_COURSE_SEGMENTS,
+    SURF_SHAPES,
   } from './editsurf/constants.js'
   import { validateCourse, PRESET_COURSES, normalizeCourse } from './editsurf/course.js'
   import {
@@ -66,8 +67,7 @@
   surfAudio.setMusicEnabled(state.settings.music)
 
   const PALETTE_SWATCHES = UI_ORDER.filter((i) => i !== 0)
-  const STUDIO_SHAPES = ['box', 'slab', 'wedge', 'cylinder', 'cone', 'sphere', 'glass', 'wing', 'thruster']
-    .map((id) => ({ id, label: id === 'wedge' ? 'Ramp' : id[0].toUpperCase() + id.slice(1) }))
+  const STUDIO_SHAPES = SURF_SHAPES
 
   let canvasEl = null
   let world = null
@@ -768,17 +768,18 @@
       if (!state.customTextures) state.customTextures = {}
       for (const [k, v] of Object.entries(pack.customTextures)) cacheCustomTexture({ key: k, ...v }, state.customTextures)
     }
-    if (pack.runner && pack.runner.length > 0) {
-      state.activeRunner = { id: `ai-runner-${Date.now().toString(36)}`, name: pack.name, blocks: pack.runner }
+    const applyAll = pack.kind === 'pack'
+    if ((applyAll || pack.kind === 'runner') && pack.runner && pack.runner.length > 0) {
+      state.activeRunner = { id: `ai-runner-${Date.now().toString(36)}`, name: pack.runnerName || pack.name, blocks: pack.runner }
     }
-    if (pack.board && pack.board.length > 0) {
-      state.activeBoard = { id: `ai-board-${Date.now().toString(36)}`, name: pack.name, blocks: pack.board }
+    if ((applyAll || pack.kind === 'board') && pack.board && pack.board.length > 0) {
+      state.activeBoard = { id: `ai-board-${Date.now().toString(36)}`, name: pack.boardName || pack.name, blocks: pack.board }
     }
-    if (pack.train) {
+    if ((applyAll || pack.kind === 'train') && pack.train) {
       trainCfg = normalizeTrainConfig(pack.train)
       state.trainConfig = { ...trainCfg }
     }
-    if (pack.course) {
+    if ((applyAll || pack.kind === 'course') && pack.course) {
       courseDraft = normalizeCourse(pack.course)
       state.course = normalizeCourse(courseDraft)
     }
@@ -831,6 +832,8 @@
       name: `${state.activeRunner.name || 'My Runner'} Pack`,
       theme,
       author: state.settings.author || 'Surfer',
+      runnerName: state.activeRunner.name || 'My Runner',
+      boardName: state.activeBoard.name || 'My Board',
       runner: state.activeRunner.blocks,
       board: state.activeBoard.blocks,
       train: trainCfg,
@@ -862,8 +865,8 @@
 
   function loadPack(p) {
     if (!p) return
-    if (p.runner?.length) state.activeRunner = { id: p.id, name: p.name, blocks: p.runner.map((b) => ({ ...b })) }
-    if (p.board?.length) state.activeBoard = { id: p.id, name: p.name, blocks: p.board.map((b) => ({ ...b })) }
+    if (p.runner?.length) state.activeRunner = { id: String(p.id), name: p.runnerName || p.name, blocks: p.runner.map((b) => ({ ...b })) }
+    if (p.board?.length) state.activeBoard = { id: String(p.id), name: p.boardName || p.name, blocks: p.board.map((b) => ({ ...b })) }
     if (p.train) trainCfg = normalizeTrainConfig(p.train)
     if (p.course) courseDraft = normalizeCourse(p.course)
     if (p.theme) theme = p.theme

@@ -10,6 +10,7 @@ import { cacheCustomTexture } from '../editcraft/storage.js'
 import { SEGMENT_TYPE_IDS, POWERUP_IDS, clampTheme } from './constants.js'
 import { normalizeCourse } from './course.js'
 import { normalizeStudioBlocks, normalizeTrainConfig, RUNNER_GRID, BOARD_GRID } from './presets.js'
+import { normalizeSurfPack } from './api.js'
 
 export const SURF_SHARE_PREFIX = 'EDITSURF1:'
 export const SURF_KINDS = new Set(['pack', 'runner', 'board', 'train', 'course'])
@@ -91,32 +92,7 @@ function unpackBlocks(list, texTable) {
   return out
 }
 
-export function normalizeSurfPack(raw) {
-  const src = raw && typeof raw === 'object' ? raw : {}
-  const kind = SURF_KINDS.has(src.kind) ? src.kind : 'pack'
-  const pack = {
-    kind,
-    name: String(src.name || 'EditSurf Pack').slice(0, 28),
-    theme: clampTheme(src.theme),
-    author: String(src.author || src.authorName || 'Surfer').slice(0, 18),
-  }
-  if (kind === 'pack' || kind === 'runner') {
-    pack.runner = normalizeStudioBlocks(src.runner || src.runnerBlocks || [], RUNNER_GRID)
-  }
-  if (kind === 'pack' || kind === 'board') {
-    pack.board = normalizeStudioBlocks(src.board || src.boardBlocks || [], BOARD_GRID)
-  }
-  if (kind === 'pack' || kind === 'train') {
-    pack.train = normalizeTrainConfig(src.train || {})
-  }
-  if (kind === 'pack' || kind === 'course') {
-    pack.course = normalizeCourse(src.course || {})
-  }
-  if (src.customTextures && typeof src.customTextures === 'object') {
-    pack.customTextures = src.customTextures
-  }
-  return pack
-}
+export { normalizeSurfPack }
 
 export function encodeSurfShareCode(input, customTextures = null) {
   const pack = normalizeSurfPack(input)

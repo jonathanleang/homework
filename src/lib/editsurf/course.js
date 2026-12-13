@@ -28,10 +28,12 @@ export function normalizeSegment(raw) {
     return SEGMENT_TYPE_IDS.has(t) ? t : 'empty'
   })
   const powerup = POWERUP_IDS.has(src.powerup) ? src.powerup : 'none'
+  const coinHeight = ['low', 'arc', 'high'].includes(src.coinHeight) ? src.coinHeight : 'low'
   return {
     lanes,
     powerup,
     powerupLane: clampLane(src.powerupLane ?? 1),
+    coinHeight,
   }
 }
 
@@ -159,15 +161,19 @@ export function validateCourse(course) {
       }
     }
 
+    const hasNonTrainLane = seg.lanes.some((t) => t !== 'train' && t !== 'moving_train')
     const hasAny = cur.some(Boolean)
-    if (!hasAny) {
-      const allBlocked = seg.lanes.every((t) => FULL_HEIGHT_BLOCKERS.has(t))
+    if (!hasNonTrainLane) {
       errors.push({
         segmentIndex: i,
-        code: allBlocked ? 'all_lanes_blocked' : 'unreachable',
-        message: allBlocked
-          ? `Segment ${i + 1}: All 3 lanes are blocked! Leave at least 1 lane open, add a Ramp Train, or place a Jetpack before it.`
-          : `Segment ${i + 1}: No reachable safe lane from the previous segment — leave a gap within 1 lane!`,
+        code: 'all_lanes_blocked',
+        message: `Segment ${i + 1}: All 3 lanes are trains! Leave at least 1 non-train passable lane (coins, barrier, empty, or ramp).`,
+      })
+    } else if (!hasAny) {
+      errors.push({
+        segmentIndex: i,
+        code: 'unreachable',
+        message: `Segment ${i + 1}: No reachable safe lane from the previous segment — leave a gap within 1 lane!`,
       })
     }
 
@@ -232,12 +238,12 @@ export const PRESET_COURSES = [
     segments: [
       seg(['coins', 'coins', 'coins']),
       seg(['empty', 'jetpack_pad', 'empty'].map((t) => (t === 'jetpack_pad' ? 'coins' : t)), 'jetpack', 1),
-      seg(['train', 'train', 'train']),
-      seg(['moving_train', 'train', 'moving_train']),
+      seg(['train', 'coins', 'train']),
+      seg(['moving_train', 'empty', 'moving_train']),
       seg(['train', 'coins', 'train'], 'magnet', 1),
-      seg(['moving_train', 'moving_train', 'train']),
+      seg(['moving_train', 'coins', 'train']),
       seg(['train', 'train', 'empty'], 'jetpack', 2),
-      seg(['train', 'moving_train', 'train']),
+      seg(['train', 'empty', 'moving_train']),
       seg(['empty', 'train', 'train'], 'multiplier', 0),
       seg(['ramp', 'empty', 'moving_train']),
       seg(['train', 'coins', 'empty']),

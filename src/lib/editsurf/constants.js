@@ -6,9 +6,22 @@
 export const LANE_X = [-2.4, 0, 2.4]
 export const LANE_WIDTH = 2.4
 export const SEGMENT_LENGTH = 12
-export const MIN_COURSE_SEGMENTS = 8
+export const MIN_COURSE_SEGMENTS = 4
 export const MAX_COURSE_SEGMENTS = 16
 export const DEFAULT_COURSE_SEGMENTS = 12
+
+// Shapes accepted by the live EditSurf backend (internal 'wedge' maps to wire 'ramp').
+export const SURF_SHAPES = [
+  { id: 'box', label: 'Block' },
+  { id: 'slab', label: 'Slab' },
+  { id: 'wedge', label: 'Ramp' },
+  { id: 'cylinder', label: 'Pillar' },
+  { id: 'cone', label: 'Cone' },
+  { id: 'sphere', label: 'Dome' },
+]
+export const SURF_SHAPE_IDS = new Set(SURF_SHAPES.map((s) => s.id))
+export const MAX_RUNNER_BLOCKS = 48
+export const MAX_BOARD_BLOCKS = 32
 
 export const TRAIN_HEIGHT = 2.4
 export const TRAIN_WIDTH = 2.05

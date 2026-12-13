@@ -102,62 +102,58 @@ function makeRunner(prompt, theme, seed) {
   const out = []
   const bootCol = accent === 14 ? 8 : accent
 
-  // Legs
-  out.push(b(-1, 0, 0, 'box', bootCol, { part: 'legL' }), b(1, 0, 0, 'box', bootCol, { part: 'legR' }))
-  out.push(b(-1, 1, 0, 'box', primary, { part: 'legL' }), b(1, 1, 0, 'box', primary, { part: 'legR' }))
-  out.push(b(-1, 2, 0, 'box', primary, { part: 'legL' }), b(1, 2, 0, 'box', primary, { part: 'legR' }))
-
-  // Torso
-  for (let y = 3; y <= 5; y++) {
+  // 7-block connected rig: legs y=0..1, torso y=2..4, arms x=±2 y=2..4, head y=5, accessory y=6.
+  for (const sx of [-1, 1]) {
+    const part = sx < 0 ? 'legL' : 'legR'
+    out.push(b(sx, 0, 0, 'box', bootCol, { part }))
+    out.push(b(sx, 0, 1, 'slab', bootCol, { part }))
+    out.push(b(sx, 1, 0, 'box', primary, { part }))
+  }
+  for (let y = 2; y <= 4; y++) {
     for (let x = -1; x <= 1; x++) {
-      out.push(b(x, y, 0, 'box', primary, { part: 'body', texture: y === 4 ? texture : '' }))
+      out.push(b(x, y, 0, 'box', primary, { part: 'body', texture: y === 3 ? texture : '' }))
     }
-    out.push(b(0, y, 1, 'slab', accent, { part: 'body' }))
   }
-  // Arms
-  for (let y = 3; y <= 5; y++) {
-    out.push(b(-2, y, 0, 'box', y === 3 ? skin : primary, { part: 'armL' }))
-    out.push(b(2, y, 0, 'box', y === 3 ? skin : primary, { part: 'armR' }))
+  out.push(b(0, 3, 1, 'slab', accent, { part: 'body' }))
+  for (const sx of [-2, 2]) {
+    const part = sx < 0 ? 'armL' : 'armR'
+    out.push(b(sx, 4, 0, 'box', primary, { part }))
+    out.push(b(sx, 3, 0, 'box', primary, { part }))
+    out.push(b(sx, 2, 0, 'box', skin, { part }))
   }
-  // Head
   for (let x = -1; x <= 1; x++) {
-    for (let z = -1; z <= 0; z++) {
-      out.push(b(x, 6, z, 'box', skin, { part: 'head' }))
-      out.push(b(x, 7, z, 'box', /robot|space|astro/.test(lower) ? primary : skin, { part: 'head' }))
-    }
+    out.push(b(x, 5, 0, 'box', skin, { part: 'head' }))
+    out.push(b(x, 5, -1, 'box', skin, { part: 'head' }))
   }
-  // Eyes
-  out.push(b(-1, 7, 1, 'slab', /robot|cyber/.test(lower) ? 6 : 5, { part: 'head' }))
-  out.push(b(1, 7, 1, 'slab', /robot|cyber/.test(lower) ? 6 : 5, { part: 'head' }))
+  out.push(b(-1, 5, 1, 'slab', /robot|cyber/.test(lower) ? 6 : 5, { part: 'head' }))
+  out.push(b(1, 5, 1, 'slab', /robot|cyber/.test(lower) ? 6 : 5, { part: 'head' }))
 
-  // Accessories by keyword
   if (/cat|ninja|fox|wolf/.test(lower)) {
-    out.push(b(-1, 8, 0, 'cone', primary, { part: 'head' }), b(1, 8, 0, 'cone', primary, { part: 'head' }))
-    out.push(b(0, 3, -1, 'cylinder', primary, { part: 'body' }))
-    out.push(b(0, 7, 1, 'slab', accent, { part: 'head' }))
+    out.push(b(-1, 6, 0, 'cone', primary, { part: 'head' }), b(1, 6, 0, 'cone', primary, { part: 'head' }))
+    out.push(b(0, 2, -1, 'cylinder', primary, { part: 'body' }))
+    out.push(b(0, 5, 1, 'slab', accent, { part: 'head' }))
   } else if (/owl|bird|chick|birdy/.test(lower)) {
-    out.push(b(-1, 7, 1, 'box', 14, { part: 'head' }), b(1, 7, 1, 'box', 14, { part: 'head' }))
-    out.push(b(0, 6, 1, 'cone', 9, { part: 'head' }))
-    out.push(b(-1, 8, 0, 'cone', primary, { part: 'head' }), b(1, 8, 0, 'cone', primary, { part: 'head' }))
+    out.push(b(0, 5, 1, 'box', 9, { part: 'head' }))
+    out.push(b(-1, 6, 0, 'cone', primary, { part: 'head' }), b(1, 6, 0, 'cone', primary, { part: 'head' }))
   } else if (/dino|dragon|reptile/.test(lower)) {
-    out.push(b(0, 5, -1, 'cone', accent, { part: 'body' }), b(0, 4, -1, 'cone', accent, { part: 'body' }))
-    out.push(b(0, 8, 0, 'cone', accent, { part: 'head' }))
-    out.push(b(0, 3, -2, 'cone', primary, { part: 'body', rot: 2 }))
+    out.push(b(0, 4, -1, 'cone', accent, { part: 'body' }), b(0, 3, -1, 'cone', accent, { part: 'body' }))
+    out.push(b(0, 6, 0, 'cone', accent, { part: 'head' }))
+    out.push(b(-1, 6, 0, 'cone', primary, { part: 'head' }), b(1, 6, 0, 'cone', primary, { part: 'head' }))
   } else if (/robot|cyber|mech/.test(lower)) {
-    out.push(b(0, 8, 0, 'cylinder', 8, { part: 'head' }), b(0, 8, 0, 'sphere', 1, { part: 'head' }))
-    out.push(b(0, 4, 1, 'slab', 6, { part: 'body', texture: 'circuit' }))
+    out.push(b(0, 6, 0, 'sphere', 1, { part: 'head' }))
+    out.push(b(0, 3, 1, 'slab', 6, { part: 'body', texture: 'circuit' }))
   } else if (/space|astro|alien/.test(lower)) {
-    out.push(b(0, 7, 1, 'glass', 4, { part: 'head' }))
-    out.push(b(-1, 4, -1, 'cylinder', accent, { part: 'body' }), b(1, 4, -1, 'cylinder', accent, { part: 'body' }))
-    out.push(b(0, 8, 0, 'sphere', 6, { part: 'head' }))
+    out.push(b(0, 5, 1, 'slab', 4, { part: 'head' }))
+    out.push(b(-1, 3, -1, 'cylinder', accent, { part: 'body' }), b(1, 3, -1, 'cylinder', accent, { part: 'body' }))
+    out.push(b(0, 6, 0, 'sphere', 6, { part: 'head' }))
   } else if (/king|queen|prince|princess|crown|royal/.test(lower)) {
-    out.push(b(-1, 8, 0, 'cone', 4, { part: 'head' }), b(0, 8, 0, 'cone', 4, { part: 'head' }), b(1, 8, 0, 'cone', 4, { part: 'head' }))
+    out.push(b(-1, 6, 0, 'cone', 4, { part: 'head' }), b(0, 6, 0, 'cone', 4, { part: 'head' }), b(1, 6, 0, 'cone', 4, { part: 'head' }))
   } else if (/unicorn|rainbow|magic/.test(lower)) {
-    out.push(b(0, 8, 1, 'cone', 4, { part: 'head' }))
-    out.push(b(-1, 5, -1, 'wing', 6, { part: 'body' }), b(1, 5, -1, 'wing', 11, { part: 'body' }))
+    out.push(b(0, 6, 0, 'cone', 4, { part: 'head' }))
+    out.push(b(-1, 4, -1, 'slab', 6, { part: 'body' }), b(1, 4, -1, 'slab', 11, { part: 'body' }))
   } else {
-    out.push(b(-1, 8, 0, 'slab', accent, { part: 'head' }), b(0, 8, 0, 'slab', accent, { part: 'head' }), b(1, 8, 0, 'slab', accent, { part: 'head' }))
-    out.push(b(0, 8, 1, 'slab', accent, { part: 'head' }))
+    for (let x = -1; x <= 1; x++) out.push(b(x, 6, 0, 'slab', accent, { part: 'head' }))
+    out.push(b(0, 6, 1, 'slab', accent, { part: 'head' }))
   }
 
   return normalizeStudioBlocks(out, RUNNER_GRID)
@@ -167,21 +163,21 @@ function makeBoard(prompt, theme, seed) {
   const { primary, accent, texture } = detectColors(prompt, theme)
   const lower = prompt.toLowerCase()
   const out = []
-  for (let z = -4; z <= 4; z++) {
+  // 3×7 deck = 21 blocks + up to 6 accent blocks = <= 27 blocks (server cap: 32).
+  for (let z = -3; z <= 3; z++) {
     for (let x = -1; x <= 1; x++) {
-      out.push(b(x, 0, z, Math.abs(z) === 4 ? 'slab' : 'box', (x + z) % 2 === 0 ? primary : accent, { texture }))
+      out.push(b(x, 0, z, Math.abs(z) === 3 ? 'slab' : 'box', (x + z) % 2 === 0 ? primary : accent, { texture }))
     }
-    out.push(b(-2, 0, z, 'slab', accent), b(2, 0, z, 'slab', accent))
   }
   if (/rocket|jet|thruster|space/.test(lower)) {
-    out.push(b(-1, 0, -4, 'thruster', 9), b(1, 0, -4, 'thruster', 9))
-    out.push(b(-2, 1, -2, 'wing', primary), b(2, 1, -2, 'wing', primary))
+    out.push(b(-1, 1, -2, 'cylinder', 9), b(1, 1, -2, 'cylinder', 9))
+    out.push(b(0, 1, 2, 'cone', primary))
   } else if (/dragon|dino/.test(lower)) {
-    out.push(b(-1, 1, 3, 'cone', accent), b(1, 1, 3, 'cone', accent))
-    out.push(b(-2, 1, -1, 'wing', primary), b(2, 1, -1, 'wing', primary))
+    out.push(b(-1, 1, 2, 'cone', accent), b(1, 1, 2, 'cone', accent))
+    out.push(b(-1, 1, -2, 'slab', primary), b(1, 1, -2, 'slab', primary))
   } else {
     out.push(b(0, 1, 0, 'sphere', accent, { texture: theme === 'candy' ? 'wool' : 'gold_block' }))
-    out.push(b(0, 1, -4, 'wedge', primary))
+    out.push(b(0, 1, -3, 'wedge', primary))
   }
   return normalizeStudioBlocks(out, BOARD_GRID)
 }

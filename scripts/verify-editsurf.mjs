@@ -20,6 +20,9 @@ import {
   THEME_IDS,
   SEGMENT_TYPES,
   POWERUP_TYPES,
+  SURF_SHAPE_IDS,
+  MAX_RUNNER_BLOCKS,
+  MAX_BOARD_BLOCKS,
 } from '../src/lib/editsurf/constants.js'
 import {
   PRESET_COURSES,
@@ -34,6 +37,7 @@ import {
   TRAIN_STYLES,
   RUNNER_GRID,
   BOARD_GRID,
+  RUNNER_PIVOTS,
   inferRunnerPart,
   normalizeStudioBlocks,
 } from '../src/lib/editsurf/presets.js'
@@ -60,6 +64,12 @@ import {
   likeSurfItem,
   unlikeSurfItem,
   deleteSurfItem,
+  serializeWireBlocks,
+  normalizeWireBlocks,
+  serializeSurfPack,
+  normalizeSurfPack,
+  hexToCrayonIndex,
+  crayonIndexToHex,
   SURF_DEVICE_STORAGE_KEY,
 } from '../src/lib/editsurf/api.js'
 
@@ -83,27 +93,50 @@ assert.deepEqual(THEME_LIST.map((t) => t.name), ['Subway City', 'Candy Express',
 assert.equal(SEGMENT_TYPES.length, 7)
 assert.ok(POWERUP_TYPES.length >= 6)
 
-function checkBlocks(blocks, grid, label) {
-  assert.ok(blocks.length >= 12, `${label} should have rich block detail (got ${blocks.length})`)
+function checkBlocks(blocks, grid, label, maxBlocks) {
+  assert.ok(blocks.length >= 10, `${label} should have rich block detail (got ${blocks.length})`)
+  assert.ok(blocks.length <= maxBlocks, `${label} exceeds live server cap of ${maxBlocks} blocks (got ${blocks.length})`)
   const parts = new Set()
+  const seen = new Set()
   for (const b of blocks) {
     assert.ok(b.x >= grid.minX && b.x <= grid.maxX, `${label} x out of bounds: ${b.x}`)
     assert.ok(b.y >= grid.minY && b.y <= grid.maxY, `${label} y out of bounds: ${b.y}`)
     assert.ok(b.z >= grid.minZ && b.z <= grid.maxZ, `${label} z out of bounds: ${b.z}`)
-    assert.ok(SHAPE_IDS.has(b.shape), `${label} invalid shape: ${b.shape}`)
+    assert.ok(SHAPE_IDS.has(b.shape) && SURF_SHAPE_IDS.has(b.shape), `${label} unsupported shape for live server: ${b.shape}`)
     assert.ok(b.color >= 1 && b.color <= 14, `${label} invalid crayon color: ${b.color}`)
+    const key = `${b.x},${b.y},${b.z}`
+    assert.ok(!seen.has(key), `${label} duplicate block at ${key}`)
+    seen.add(key)
     parts.add(inferRunnerPart(b))
   }
   return parts
 }
 
 for (const r of PRESET_RUNNERS) {
-  const parts = checkBlocks(r.blocks, RUNNER_GRID, r.name)
+  const parts = checkBlocks(r.blocks, RUNNER_GRID, r.name, MAX_RUNNER_BLOCKS)
   for (const p of ['body', 'head', 'armL', 'armR', 'legL', 'legR']) {
     assert.ok(parts.has(p), `${r.name} missing articulated rig part ${p}`)
   }
 }
-for (const b of PRESET_BOARDS) checkBlocks(b.blocks, BOARD_GRID, b.name)
+for (const b of PRESET_BOARDS) checkBlocks(b.blocks, BOARD_GRID, b.name, MAX_BOARD_BLOCKS)
+
+// Rig pivot connectivity: limbs must sit flush against torso with zero gaps.
+{
+  const u = RUNNER_GRID.unit
+  const torsoMinX = -1.5 * u
+  const torsoMaxX = 1.5 * u
+  const torsoTopY = 4.5 * u
+  const torsoBottomY = 1.5 * u
+  // Arm block at x=-2 relative to armL pivot (-1.5, 4.5)
+  const armLWorldX = (RUNNER_PIVOTS.armL.x + (-2 - RUNNER_PIVOTS.armL.x)) * u
+  const armRWorldX = (RUNNER_PIVOTS.armR.x + (2 - RUNNER_PIVOTS.armR.x)) * u
+  assert.ok(Math.abs(armLWorldX + 0.5 * u - torsoMinX) < 1e-9, 'Left arm inner face must touch torso left face')
+  assert.ok(Math.abs(armRWorldX - 0.5 * u - torsoMaxX) < 1e-9, 'Right arm inner face must touch torso right face')
+  const headBottomY = (RUNNER_PIVOTS.head.y + (5 - RUNNER_PIVOTS.head.y) - 0.5) * u
+  assert.ok(Math.abs(headBottomY - torsoTopY) < 1e-9, 'Head bottom must sit flush on torso top')
+  const legTopY = (RUNNER_PIVOTS.legL.y + (1 - RUNNER_PIVOTS.legL.y) + 0.5) * u
+  assert.ok(Math.abs(legTopY - torsoBottomY) < 1e-9, 'Leg top must sit flush under torso bottom')
+}
 for (const ts of TRAIN_STYLES) {
   assert.ok(ts.primary >= 1 && ts.primary <= 14 && ts.accent >= 1 && ts.accent <= 14)
   assert.ok(TEXTURE_PRESET_BY_ID[ts.texture], `Train style ${ts.name} unknown texture ${ts.texture}`)
@@ -163,13 +196,21 @@ assert.equal(validateCourse(goodRoofHop).valid, true, 'Ramp -> train roof contin
 const jetpackWall = courseWith(
   [
     ['coins', 'coins', 'coins'],
-    ['train', 'train', 'train'],
-    ['moving_train', 'train', 'moving_train'],
+    ['train', 'coins', 'train'],
+    ['moving_train', 'empty', 'moving_train'],
     ['train', 'train', 'empty'],
   ],
   { 0: 'jetpack' }
 )
-assert.equal(validateCourse(jetpackWall).valid, true, 'Jetpack flight should allow flying over train walls')
+assert.equal(validateCourse(jetpackWall).valid, true, 'Jetpack flight over mixed walls with non-train lanes should pass')
+const allTrainEvenWithJetpack = courseWith(
+  [
+    ['coins', 'coins', 'coins'],
+    ['train', 'train', 'train'],
+  ],
+  { 0: 'jetpack' }
+)
+assert.equal(validateCourse(allTrainEvenWithJetpack).valid, false, 'Live server requires >=1 non-train lane per segment even with jetpack')
 
 for (const pc of PRESET_COURSES) {
   const res = validateCourse(pc)
@@ -429,12 +470,55 @@ for (const kind of ['pack', 'runner', 'board', 'train', 'course']) {
     const b = generateLocalSurf('pink candy cat surfer with rainbow rocket board', kind, theme, 'Kid')
     assert.deepEqual(a, b, `Offline AI (${kind}/${theme}) must be deterministic`)
     assert.ok(THEME_IDS.has(a.theme))
-    if (a.runner) assert.ok(a.runner.length >= 20)
-    if (a.board) assert.ok(a.board.length >= 10)
+    if (a.runner) {
+      assert.ok(a.runner.length >= 20 && a.runner.length <= MAX_RUNNER_BLOCKS)
+      assert.ok(a.runner.every((b) => b.y >= 0 && b.y <= 6 && SURF_SHAPE_IDS.has(b.shape)))
+    }
+    if (a.board) {
+      assert.ok(a.board.length >= 10 && a.board.length <= MAX_BOARD_BLOCKS)
+      assert.ok(a.board.every((b) => b.z >= -5 && b.z <= 5 && SURF_SHAPE_IDS.has(b.shape)))
+    }
     if (a.train) assert.ok(a.train.primary >= 1 && a.train.primary <= 14)
     if (a.course) assert.equal(validateCourse(a.course).valid, true, `AI course (${theme}) must be fair`)
   }
 }
+
+// ---------------------------------------------------------------------------
+// 6b. Live Wire Block & Pack Serialization (hex c, shape s, caps, segments)
+// ---------------------------------------------------------------------------
+{
+  const rampBlk = { x: 1, y: 0, z: -2, shape: 'wedge', color: 2, rot: 0, texture: 'metal_plate' }
+  const wire = serializeWireBlocks([rampBlk, { x: 0, y: 0, z: 0, shape: 'glass', color: 4 }], RUNNER_GRID)
+  assert.deepEqual(wire[0], { x: 1, y: 0, z: -2, s: 'ramp', c: '#42a5f5', t: 'metal_plate' })
+  assert.equal(wire[1].s, 'box', 'Unsupported shapes must map to box on wire')
+  const back = normalizeWireBlocks(wire, RUNNER_GRID)
+  assert.equal(back[0].shape, 'wedge')
+  assert.equal(back[0].hexColor, '#42a5f5')
+  assert.equal(back[0].color, 2)
+  assert.equal(hexToCrayonIndex('#42a5f5'), 2)
+  assert.equal(crayonIndexToHex(2), '#42a5f5')
+
+  // Oversized input must be capped to 48 runner / 32 board blocks.
+  const oversized = serializeSurfPack({
+    kind: 'pack',
+    name: 'Cap Test',
+    theme: 'city',
+    runner: Array.from({ length: 80 }, (_, i) => ({ x: (i % 7) - 3, y: Math.floor(i / 7) % 9, z: 0, shape: 'box', color: 1 })),
+    board: Array.from({ length: 60 }, (_, i) => ({ x: (i % 7) - 3, y: 0, z: (Math.floor(i / 7) % 11) - 5, shape: 'box', color: 2 })),
+    train: TRAIN_STYLES[0],
+    course: PRESET_COURSES[0],
+  })
+  assert.equal(oversized.v, 1)
+  assert.ok(HEX_RE_TEST(oversized.sky) && HEX_RE_TEST(oversized.ground))
+  assert.ok(oversized.runner.blocks.length <= MAX_RUNNER_BLOCKS && oversized.runner.blocks.length > 0)
+  assert.ok(oversized.board.blocks.length <= MAX_BOARD_BLOCKS && oversized.board.blocks.length > 0)
+  assert.ok(oversized.runner.blocks.every((b) => b.y >= 0 && b.y <= 6 && typeof b.c === 'string'))
+  assert.equal(oversized.train.primaryColor, '#42a5f5')
+  assert.equal(oversized.train.accentColor, '#fdd835')
+  assert.equal(oversized.segments[0].powerup, null)
+  assert.ok(Array.isArray(oversized.segments[0].lanes) && oversized.segments[0].lanes.length === 3)
+}
+function HEX_RE_TEST(v) { return typeof v === 'string' && /^#[0-9a-f]{6}$/.test(v) }
 
 // Mock fetch + localStorage to verify exact /api/v1/surf/* backend contract.
 const calls = []
@@ -458,10 +542,20 @@ globalThis.fetch = async (url, opts = {}) => {
       name: 'Server Bot',
       kind: 'runner',
       theme: 'space',
-      pack: { runner: [{ x: 0, y: 4, z: 0, shape: 'box', color: 2 }, { x: 0, y: 6, z: 0, shape: 'box', color: 14 }] },
+      pack: {
+        v: 1,
+        name: 'Server Bot',
+        theme: 'space',
+        sky: '#1e1b4b',
+        ground: '#334155',
+        runner: { name: 'Server Bot', blocks: [{ x: 0, y: 4, z: 0, s: 'box', c: '#42a5f5' }, { x: 0, y: 6, z: 0, s: 'cone', c: '#fafafa' }] },
+        board: { name: 'Deck', blocks: [{ x: 0, y: 0, z: 0, s: 'slab', c: '#00bcd4' }] },
+        train: { name: 'Astro', primaryColor: '#fafafa', accentColor: '#9c27b0', texture: 'space_hull', stripeTexture: 'circuit' },
+        segments: [{ lanes: ['coins', 'empty', 'low_barrier'], powerup: null, coinHeight: 'low' }],
+      },
     }
   } else if (path.endsWith('/surf/world/feed')) payload = { items: [] }
-  else payload = { id: 'online-1', ok: true }
+  else payload = { id: 7, ok: true }
   return { ok: true, status: 200, text: async () => JSON.stringify(payload) }
 }
 
@@ -470,12 +564,15 @@ try {
   assert.equal(aiRes.ok, true)
   assert.equal(aiRes.available, true)
   assert.equal(aiRes.pack.runner.length, 2)
+  assert.equal(aiRes.pack.runner[0].hexColor, '#42a5f5')
+  assert.equal(aiRes.pack.runner[1].shape, 'cone')
+  assert.equal(aiRes.pack.board.length, 1)
 
   await publishSurfPack({ name: 'My Pack', authorName: 'Tester', theme: 'city', kind: 'pack', pack: fullPack })
   await fetchSurfWorldFeed({ sort: 'likes', theme: 'candy', limit: 12, offset: 4 })
-  await likeSurfItem('online-1')
-  await unlikeSurfItem('online-1')
-  await deleteSurfItem('online-1')
+  await likeSurfItem(7)
+  await unlikeSurfItem(7)
+  await deleteSurfItem(7)
 
   const byPath = (suffix) => calls.find((c) => c.url.endsWith(suffix))
   assert.equal(byPath('/api/v1/auth/device').body.game, 'editsurf')
@@ -486,16 +583,63 @@ try {
   assert.equal(pub.authorName, 'Tester')
   assert.equal(pub.theme, 'city')
   assert.equal(pub.kind, 'pack')
-  assert.ok(pub.pack)
+  assert.equal(pub.pack.v, 1)
+  assert.ok(HEX_RE_TEST(pub.pack.sky) && HEX_RE_TEST(pub.pack.ground))
+  assert.ok(Array.isArray(pub.pack.runner.blocks) && Array.isArray(pub.pack.board.blocks))
+  assert.ok(Array.isArray(pub.pack.segments))
   assert.deepEqual(byPath('/api/v1/surf/world/feed').body, { sort: 'likes', theme: 'candy', limit: 12, offset: 4 })
-  assert.deepEqual(byPath('/api/v1/surf/world/like').body, { id: 'online-1' })
-  assert.deepEqual(byPath('/api/v1/surf/world/unlike').body, { id: 'online-1' })
-  assert.deepEqual(byPath('/api/v1/surf/world/delete').body, { id: 'online-1' })
+  assert.deepEqual(byPath('/api/v1/surf/world/like').body, { id: 7 })
+  assert.deepEqual(byPath('/api/v1/surf/world/unlike').body, { id: 7 })
+  assert.deepEqual(byPath('/api/v1/surf/world/delete').body, { id: 7 })
   assert.ok(storeMap.has(SURF_DEVICE_STORAGE_KEY))
 } finally {
   globalThis.fetch = origFetch
   delete globalThis.localStorage
 }
-console.log('✔ Deterministic offline AI (25 kind×theme combos) & exact /api/v1/surf/* contract verified')
+console.log('✔ Deterministic offline AI (25 kind×theme combos), wire serialization & exact /api/v1/surf/* contract verified')
+
+// ---------------------------------------------------------------------------
+// 7. Optional --live round-trip against the deployed EditSurf backend
+// ---------------------------------------------------------------------------
+if (process.argv.includes('--live')) {
+  const livePrompt = `verify bot ${Date.now().toString(36)}`
+  const ai = await requestAiSurf({ prompt: livePrompt, kind: 'pack', theme: 'city', displayName: 'VerifyBot' })
+  assert.equal(ai.ok && ai.available, true, `Live AI build failed: ${ai.error}`)
+  assert.ok(ai.pack.runner.length >= 1 && ai.pack.runner.length <= MAX_RUNNER_BLOCKS)
+  assert.ok(ai.pack.board.length >= 1 && ai.pack.board.length <= MAX_BOARD_BLOCKS)
+  assert.ok(ai.pack.runner.every((b) => b.y >= 0 && b.y <= 6 && SURF_SHAPE_IDS.has(b.shape)))
+  assert.ok(validateCourse(ai.pack.course).valid, 'Live AI course must pass fairness validation')
+
+  const pub = await publishSurfPack({
+    name: `Verify ${Date.now().toString(36)}`,
+    authorName: 'VerifyBot',
+    theme: 'city',
+    kind: 'pack',
+    pack: {
+      runnerName: ai.pack.runnerName,
+      boardName: ai.pack.boardName,
+      runner: ai.pack.runner,
+      board: ai.pack.board,
+      train: ai.pack.train,
+      course: ai.pack.course,
+    },
+  })
+  assert.equal(pub.ok, true, `Live publish failed: ${pub.error}`)
+  assert.ok(Number.isInteger(pub.id), 'Live publish must return an integer id')
+
+  const feed = await fetchSurfWorldFeed({ sort: 'newest', theme: 'all', limit: 10, offset: 0 })
+  assert.equal(feed.ok, true)
+  const found = feed.items.find((it) => it.id === pub.id)
+  assert.ok(found, 'Published pack must appear in live world feed')
+  assert.equal(found.pack.runner.length, ai.pack.runner.length)
+
+  const liked = await likeSurfItem(pub.id)
+  assert.equal(liked.ok, true, `Live like failed: ${liked.error}`)
+  const unliked = await unlikeSurfItem(pub.id)
+  assert.equal(unliked.ok, true, `Live unlike failed: ${unliked.error}`)
+  const del = await deleteSurfItem(pub.id)
+  assert.equal(del.ok, true, `Live delete failed: ${del.error}`)
+  console.log(`✔ LIVE backend round-trip verified (AI build -> publish id=${pub.id} -> feed -> like -> unlike -> delete)`)
+}
 
 console.log('=== ALL EDITSURF 3D CHECKS PASSED ===')

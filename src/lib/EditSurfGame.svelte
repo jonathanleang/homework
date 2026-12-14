@@ -9,7 +9,6 @@
     TINTABLE_TEXTURE_IDS,
     QUICK_PRESET_IDS,
     QUICK_TEXTURE_PROMPTS,
-    buildCrayonTextureDef,
     buildTintedTextureDef,
     resolveTextureDef,
     getTextureLabel,
@@ -155,11 +154,24 @@
   let toastMsg = ''
   let toastTimer = null
 
+  const solidSwatchUrls = new Map()
+  function makeSolidSwatchDataUrl(colorIdx) {
+    const hex = COLORS[colorIdx] || '#e53935'
+    if (!solidSwatchUrls.has(hex)) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="${hex}"/></svg>`
+      solidSwatchUrls.set(hex, `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`)
+    }
+    return solidSwatchUrls.get(hex)
+  }
+
+  $: isSolidBrush = !selectedTexture || selectedTexture === 'solid'
   $: activeTexDef = TINTABLE_TEXTURE_IDS.has(selectedTexture)
     ? buildTintedTextureDef(TEXTURE_PRESET_BY_ID[selectedTexture], COLORS[selectedColor] || '#42a5f5')
     : resolveTextureDef(selectedTexture, selectedColor, state.customTextures)
-  $: activeTexThumb = makeTexturePreviewDataUrl(activeTexDef)
-  $: activeTexLabel = getTextureLabel(selectedTexture, selectedColor, state.customTextures)
+  $: activeTexThumb = isSolidBrush ? makeSolidSwatchDataUrl(selectedColor) : makeTexturePreviewDataUrl(activeTexDef)
+  $: activeTexLabel = isSolidBrush
+    ? `${COLOR_NAMES[selectedColor] || 'Red'} Crayon · Solid`
+    : getTextureLabel(selectedTexture, selectedColor, state.customTextures)
   $: courseValidation = validateCourse(courseDraft)
 
   function persist() {
@@ -1271,16 +1283,16 @@
               {#each PALETTE_SWATCHES as idx}
                 <button
                   class="crayon"
-                  class:active={selectedColor === idx && !selectedTexture}
+                  class:active={selectedColor === idx && isSolidBrush}
                   style="background:{COLORS[idx]}"
-                  title={COLOR_NAMES[idx]}
-                  aria-label={COLOR_NAMES[idx]}
+                  title="{COLOR_NAMES[idx]} · Solid"
+                  aria-label="Solid {COLOR_NAMES[idx]}"
                   data-color={idx}
                   on:click={() => { selectedColor = idx; selectedTexture = ''; syncBrush() }}
                 ></button>
               {/each}
             </div>
-            <button class="tex-btn" data-action="open-textures" on:click={openTextureModal}>
+            <button class="tex-btn" data-action="open-textures" data-texture-mode={isSolidBrush ? 'solid' : 'textured'} title="Tap to mix in a pixel texture accent" on:click={openTextureModal}>
               <img src={activeTexThumb} alt="" /> <span>{activeTexLabel}</span> ▾
             </button>
           </div>
@@ -1316,6 +1328,9 @@
             <div class="tp-group">
               <span class="row-label">Body Texture</span>
               <div class="chip-scroll">
+                <button class="tex-mini" class:active={!trainCfg.texture || trainCfg.texture === 'solid'} on:click={() => updateTrainPart({ texture: '' })}>
+                  <img src={makeSolidSwatchDataUrl(trainCfg.primary)} alt="" />Solid
+                </button>
                 {#each QUICK_PRESET_IDS as tid}
                   <button class="tex-mini" class:active={trainCfg.texture === tid} on:click={() => updateTrainPart({ texture: tid })}>
                     <img src={makeTexturePreviewDataUrl(TEXTURE_PRESET_BY_ID[tid])} alt="" />{TEXTURE_PRESET_BY_ID[tid].name}
@@ -1326,6 +1341,9 @@
             <div class="tp-group">
               <span class="row-label">Roof Texture</span>
               <div class="chip-scroll">
+                <button class="tex-mini" class:active={!trainCfg.roofTexture || trainCfg.roofTexture === 'solid'} on:click={() => updateTrainPart({ roofTexture: '' })}>
+                  <img src={makeSolidSwatchDataUrl(trainCfg.accent)} alt="" />Solid
+                </button>
                 {#each ['carbon', 'metal_plate', 'snow', 'leaves', 'roof_tile', 'gold_block', 'circuit'] as tid}
                   <button class="tex-mini" class:active={trainCfg.roofTexture === tid} on:click={() => updateTrainPart({ roofTexture: tid })}>
                     <img src={makeTexturePreviewDataUrl(TEXTURE_PRESET_BY_ID[tid])} alt="" />{TEXTURE_PRESET_BY_ID[tid].name}
@@ -1643,7 +1661,8 @@
       <button class="modal-backdrop" aria-label="Close textures" on:click={() => (showTextureModal = false)}></button>
       <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="tex-title">
         <button class="close-x" on:click={() => (showTextureModal = false)} aria-label="Close">✕</button>
-        <h2 id="tex-title">🎨 Block Textures & Colors</h2>
+        <h2 id="tex-title">🎨 Block Colors & Textures</h2>
+        <p class="tex-sub">Pick a clean <strong>Solid Crayon</strong> for calm, bright blocks — then add pixel textures on a few accent blocks!</p>
 
         <form class="tex-ai-row" on:submit|preventDefault={generateAiTexture}>
           <input bind:value={texPrompt} placeholder="Ask AI for a 16×16 texture (e.g. lava cracks, rainbow checker)…" maxlength="100" />
@@ -1657,7 +1676,7 @@
 
         <div class="drawer-tabs">
           <button class="dtab" class:active={texModalTab === 'presets'} on:click={() => (texModalTab = 'presets')}>🧱 Minecraft 16×16</button>
-          <button class="dtab" class:active={texModalTab === 'crayons'} on:click={() => (texModalTab = 'crayons')}>🖍️ Crayon Grain</button>
+          <button class="dtab" class:active={texModalTab === 'crayons'} on:click={() => (texModalTab = 'crayons')}>🖍️ Solid Crayons</button>
           <button class="dtab" class:active={texModalTab === 'community'} on:click={() => { texModalTab = 'community'; loadCommunity() }}>🌐 Community AI</button>
         </div>
 
@@ -1671,9 +1690,9 @@
             {/each}
           {:else if texModalTab === 'crayons'}
             {#each PALETTE_SWATCHES as idx}
-              <button class="tex-card" on:click={() => pickCrayonTexture(idx)}>
-                <img src={makeTexturePreviewDataUrl(buildCrayonTextureDef(idx))} alt="" />
-                <span>{COLOR_NAMES[idx]}</span>
+              <button class="tex-card" class:active={isSolidBrush && selectedColor === idx} on:click={() => pickCrayonTexture(idx)}>
+                <img src={makeSolidSwatchDataUrl(idx)} alt="" />
+                <span>Solid {COLOR_NAMES[idx]}</span>
               </button>
             {/each}
           {:else if communityLoading}
@@ -2627,6 +2646,7 @@
   .empty-note { padding: 1rem; border-radius: 0.8rem; background: #f8fafc; color: #64748b; font-weight: 700; text-align: center; }
   .feed-filters { display: flex; gap: 0.4rem; margin-bottom: 0.6rem; flex-wrap: wrap; }
 
+  .tex-sub { margin: 0.15rem 0 0.65rem; font-size: 0.82rem; color: #64748b; line-height: 1.35; }
   .tex-ai-row { display: flex; gap: 0.4rem; }
   .tex-grid {
     display: grid;

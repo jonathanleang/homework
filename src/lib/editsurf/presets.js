@@ -101,7 +101,7 @@ function buildEditBirdSurfer() {
 function buildPixelOwl() {
   const out = []
   legs(out, 12, 9)
-  torso(out, 12, 'wool')
+  torso(out, 12)
   out.push(rb(0, 3, 1, 'slab', 4, { part: 'body' }))
   out.push(rb(-1, 3, 1, 'slab', 14, { part: 'body' }), rb(1, 3, 1, 'slab', 14, { part: 'body' }))
   arms(out, 12)
@@ -115,7 +115,7 @@ function buildPixelOwl() {
 function buildRoboBot() {
   const out = []
   legs(out, 8, 5)
-  torso(out, 8, 'metal_plate')
+  torso(out, 8)
   out.push(rb(0, 3, 1, 'slab', 6, { part: 'body', texture: 'circuit' }))
   arms(out, 8, 14)
   headBase(out, 14)
@@ -141,9 +141,9 @@ function buildDinoKid() {
 function buildSpaceExplorer() {
   const out = []
   legs(out, 14, 8)
-  torso(out, 14, 'space_hull')
+  torso(out, 14, 'metal_plate')
   out.push(rb(0, 3, 1, 'slab', 2, { part: 'body' }))
-  out.push(rb(-1, 3, -1, 'cylinder', 9, { part: 'body' }), rb(1, 3, -1, 'cylinder', 9, { part: 'body' }))
+  out.push(rb(-1, 3, -1, 'cylinder', 8, { part: 'body', texture: 'metal_plate' }), rb(1, 3, -1, 'cylinder', 8, { part: 'body', texture: 'metal_plate' }))
   arms(out, 14)
   headBase(out, 14)
   out.push(rb(-1, 5, 1, 'slab', 4, { part: 'head' }), rb(0, 5, 1, 'slab', 4, { part: 'head' }), rb(1, 5, 1, 'slab', 4, { part: 'head' }))
@@ -195,11 +195,12 @@ function buildEmeraldPlank() {
   const out = []
   for (let z = -3; z <= 3; z++) {
     for (let x = -1; x <= 1; x++) {
-      out.push(rb(x, 0, z, 'box', 3, { texture: 'emerald' }))
+      out.push(rb(x, 0, z, 'box', x === 0 ? 13 : 3, x === 0 ? { texture: 'emerald' } : {}))
     }
   }
   out.push(rb(0, 1, 0, 'sphere', 3, { texture: 'emerald' }))
-  out.push(rb(0, 1, -3, 'slab', 4))
+  out.push(rb(0, 1, -3, 'slab', 14))
+  out.push(rb(0, 1, 3, 'slab', 14))
   return out
 }
 
@@ -207,7 +208,7 @@ function buildPixelDragon() {
   const out = []
   for (let z = -3; z <= 3; z++) {
     for (let x = -1; x <= 1; x++) {
-      out.push(rb(x, 0, z, 'box', x === 0 ? 13 : 3, x === 0 ? {} : { texture: 'leaves' }))
+      out.push(rb(x, 0, z, 'box', x === 0 ? 13 : 3, x !== 0 && z <= 0 ? { texture: 'leaves' } : {}))
     }
   }
   out.push(rb(-1, 1, 2, 'cone', 4), rb(1, 1, 2, 'cone', 4))
@@ -220,7 +221,7 @@ function buildCandySurf() {
   const out = []
   for (let z = -3; z <= 3; z++) {
     for (let x = -1; x <= 1; x++) {
-      out.push(rb(x, 0, z, 'box', (x + z) % 2 === 0 ? 11 : 14, { texture: 'wool' }))
+      out.push(rb(x, 0, z, 'box', (x + z) % 2 === 0 ? 11 : 14))
     }
   }
   out.push(rb(0, 1, 2, 'sphere', 11))
@@ -231,7 +232,7 @@ function buildCandySurf() {
 function buildStarCruiser() {
   const out = []
   for (let z = -3; z <= 3; z++) {
-    out.push(rb(0, 0, z, 'box', 10, { texture: 'space_hull' }))
+    out.push(rb(0, 0, z, 'box', 10))
     out.push(rb(-1, 0, z, 'slab', 14), rb(1, 0, z, 'slab', 14))
   }
   out.push(rb(0, 1, 1, 'sphere', 4, { texture: 'gold_block' }))
@@ -265,8 +266,8 @@ export const TRAIN_STYLES = [
     kind: 'train',
     primary: 2,
     accent: 4,
-    texture: 'metal_plate',
-    roofTexture: 'metal_plate',
+    texture: '',
+    roofTexture: '',
     windowColor: 6,
   },
   {
@@ -276,8 +277,8 @@ export const TRAIN_STYLES = [
     kind: 'train',
     primary: 11,
     accent: 14,
-    texture: 'wool',
-    roofTexture: 'snow',
+    texture: '',
+    roofTexture: '',
     windowColor: 6,
   },
   {
@@ -287,8 +288,8 @@ export const TRAIN_STYLES = [
     kind: 'train',
     primary: 3,
     accent: 9,
-    texture: 'cobble',
-    roofTexture: 'metal_plate',
+    texture: '',
+    roofTexture: '',
     windowColor: 6,
   },
   {
@@ -298,8 +299,8 @@ export const TRAIN_STYLES = [
     kind: 'train',
     primary: 14,
     accent: 10,
-    texture: 'space_hull',
-    roofTexture: 'space_hull',
+    texture: '',
+    roofTexture: '',
     windowColor: 6,
   },
 ]

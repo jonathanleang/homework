@@ -39,10 +39,10 @@ const COLOR_WORDS = [
 ]
 
 const THEME_COLORS = {
-  city: { primary: 2, accent: 4, skin: 4, texture: 'metal_plate', roof: 'carbon' },
-  candy: { primary: 11, accent: 6, skin: 14, texture: 'wool', roof: 'snow' },
-  dino: { primary: 3, accent: 9, skin: 13, texture: 'cobble', roof: 'leaves' },
-  space: { primary: 14, accent: 10, skin: 4, texture: 'space_hull', roof: 'circuit' },
+  city: { primary: 2, accent: 4, skin: 4, texture: '', roof: '' },
+  candy: { primary: 11, accent: 6, skin: 14, texture: '', roof: '' },
+  dino: { primary: 3, accent: 9, skin: 13, texture: '', roof: '' },
+  space: { primary: 14, accent: 10, skin: 4, texture: '', roof: '' },
 }
 
 function b(x, y, z, shape, color, opts = {}) {
@@ -73,17 +73,16 @@ function detectColors(prompt, theme) {
   return { primary, accent, ...fb }
 }
 
-function pickTexture(prompt, fallback) {
+function pickTexture(prompt, fallback = '') {
   const lower = prompt.toLowerCase()
   if (/circuit|cyber|neon|robot|tech/.test(lower)) return 'circuit'
   if (/dragon|scale/.test(lower)) return 'leaves'
-  if (/candy|wool|fluffy/.test(lower)) return 'wool'
+  if (/wool|fluffy/.test(lower)) return 'wool'
   if (/brick/.test(lower)) return 'red_brick'
   if (/wood|plank/.test(lower)) return 'oak_plank'
   if (/gold/.test(lower)) return 'gold_block'
   if (/emerald/.test(lower)) return 'emerald'
-  if (/diamond|ice|crystal/.test(lower)) return 'diamond_ore'
-  if (/space|galaxy|star/.test(lower)) return 'space_hull'
+  if (/diamond|crystal/.test(lower)) return 'diamond_ore'
   return fallback
 }
 
@@ -166,7 +165,7 @@ function makeBoard(prompt, theme, seed) {
   // 3×7 deck = 21 blocks + up to 6 accent blocks = <= 27 blocks (server cap: 32).
   for (let z = -3; z <= 3; z++) {
     for (let x = -1; x <= 1; x++) {
-      out.push(b(x, 0, z, Math.abs(z) === 3 ? 'slab' : 'box', (x + z) % 2 === 0 ? primary : accent, { texture }))
+      out.push(b(x, 0, z, Math.abs(z) === 3 ? 'slab' : 'box', (x + z) % 2 === 0 ? primary : accent, x === 0 && z === 0 ? { texture } : {}))
     }
   }
   if (/rocket|jet|thruster|space/.test(lower)) {

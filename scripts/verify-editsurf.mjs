@@ -2,7 +2,8 @@
 /**
  * EditSurf 3D — Pure Node Automated Verification Suite
  * Validates:
- *  1. 6 premade Runners, 6 Hoverboards, 4 Train Styles & 4 Themes (16×16 NearestFilter textures)
+ *  1. 6 premade Runners, 6 Hoverboards, 4 Train Styles & 4 Themes (clean solid materials
+ *     + selective 16×16 NearestFilter Minecraft pixel-texture accents)
  *  2. 3-lane Course Fairness Validation (rejects 3-lane full-height block, roof continuity, reachability, jetpack)
  *  3. Ramp climbing, roof landing/hopping, coyote time & height-transition physics
  *  4. Stumble + Owl Inspector chaser, barriers, hoverboard shield explosion & finish gate
@@ -17,6 +18,7 @@ import {
   TRAIN_LENGTH,
   RAMP_LENGTH,
   THEME_LIST,
+  THEME_BY_ID,
   THEME_IDS,
   SEGMENT_TYPES,
   POWERUP_TYPES,
@@ -58,12 +60,15 @@ import { generateLocalSurf } from '../src/lib/editsurf/aiFallback.js'
 import {
   generateLocalAiTexture,
   createThreeBlockTexture,
+  TEXTURE_PRESETS,
   TEXTURE_PRESET_BY_ID,
   TINTABLE_TEXTURE_IDS,
   buildTintedTextureDef,
   buildCrayonTextureDef,
+  resolveTextureDef,
   compileTextureRows,
 } from '../src/lib/editcraft/blockTextures.js'
+import { SurfMaterialCache, isSolidTextureKey } from '../src/lib/editsurf/world3d.js'
 import { COLORS } from '../src/lib/editdash/palette.js'
 import { SHAPE_IDS } from '../src/lib/editcraft/shapes.js'
 import {
@@ -148,13 +153,20 @@ for (const b of PRESET_BOARDS) checkBlocks(b.blocks, BOARD_GRID, b.name, MAX_BOA
 }
 for (const ts of TRAIN_STYLES) {
   assert.ok(ts.primary >= 1 && ts.primary <= 14 && ts.accent >= 1 && ts.accent <= 14)
-  assert.ok(TEXTURE_PRESET_BY_ID[ts.texture], `Train style ${ts.name} unknown texture ${ts.texture}`)
-  const tex = createThreeBlockTexture(THREE, TEXTURE_PRESET_BY_ID[ts.texture])
-  assert.equal(tex.magFilter, THREE.NearestFilter)
-  assert.equal(tex.minFilter, THREE.NearestFilter)
-  tex.dispose()
+  assert.equal(ts.texture, '', `Train style ${ts.name} should default to clean solid body`)
+  assert.equal(ts.roofTexture, '', `Train style ${ts.name} should default to clean solid roof`)
 }
-console.log(`✔ 6 premade runners (${PRESET_RUNNERS.map((r) => r.blocks.length).join('/')}), 6 hoverboards (${PRESET_BOARDS.map((b) => b.blocks.length).join('/')}), 4 train styles & 4 themes verified`)
+
+// Premade runners/boards showcase crisp solid crayon blocks with selective pixel accents.
+for (const p of [...PRESET_RUNNERS, ...PRESET_BOARDS]) {
+  const textured = p.blocks.filter((b) => b.texture)
+  assert.ok(textured.length < p.blocks.length * 0.5, `${p.name} should be mostly crisp solid blocks (${textured.length}/${p.blocks.length} textured)`)
+  for (const b of textured) assert.ok(TEXTURE_PRESET_BY_ID[b.texture], `${p.name} unknown accent texture ${b.texture}`)
+}
+assert.ok(PRESET_RUNNERS.find((r) => r.id === 'runner-robo').blocks.some((b) => b.texture === 'circuit'), 'Robo-Bot must showcase its circuit chest accent')
+assert.ok(PRESET_BOARDS.find((b) => b.id === 'board-emerald').blocks.some((b) => b.texture === 'emerald'), 'Emerald Plank must showcase its emerald core accent')
+assert.ok(PRESET_RUNNERS.find((r) => r.id === 'runner-space').blocks.some((b) => b.texture === 'metal_plate'), 'Space Explorer must showcase metallic trim')
+console.log(`✔ 6 premade runners (${PRESET_RUNNERS.map((r) => r.blocks.length).join('/')}), 6 hoverboards (${PRESET_BOARDS.map((b) => b.blocks.length).join('/')}), 4 solid train styles & selective pixel accents verified`)
 
 // ---------------------------------------------------------------------------
 // 1b. Color Fidelity: Crayon Swatches, Tinted Neutral Presets & Theme Palettes
@@ -212,17 +224,84 @@ console.log(`✔ 6 premade runners (${PRESET_RUNNERS.map((r) => r.blocks.length)
     assert.ok(TEXTURE_PRESET_BY_ID[tid], `Tintable preset ${tid} must exist`)
   }
 
-  for (const t of THEME_LIST) {
-    const lum = (hexNum) => {
-      const r = (hexNum >> 16) & 255, g = (hexNum >> 8) & 255, b = hexNum & 255
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-    assert.ok(lum(t.ground) > 65, `${t.name} ground must be bright and cheerful, not a dark charcoal void`)
-    assert.ok(typeof t.sidewalk === 'number', `${t.name} must define a sidewalk accent color`)
+  const lum = (hexNum) => {
+    const r = (hexNum >> 16) & 255, g = (hexNum >> 8) & 255, b = hexNum & 255
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
   }
+  for (const t of THEME_LIST) {
+    if (t.id === 'space') {
+      assert.ok(lum(t.ground) > 18 && lum(t.ground) < 45, `${t.name} deck should be deep starry indigo (#14193b), not black or noisy bright blue`)
+    } else {
+      assert.ok(lum(t.ground) > 65, `${t.name} ground must be bright and cheerful, not a dark charcoal void`)
+    }
+    assert.ok(typeof t.sidewalk === 'number', `${t.name} must define a sidewalk accent color`)
+    assert.equal(t.trainTexture, '', `${t.name} trains must default to clean solid colors`)
+  }
+  assert.equal(THEME_BY_ID.city.ground, 0x4ade80, 'Subway City lawn must be sunlit solid green #4ade80')
+  assert.equal(THEME_BY_ID.city.trackBed, 0x7b8794, 'Subway City track bed must be medium-slate #7b8794')
+  assert.equal(THEME_BY_ID.city.sidewalk, 0xe5e7eb, 'Subway City sidewalks must be light concrete #e5e7eb')
+  assert.equal(THEME_BY_ID.candy.ground, 0xfbcfe8, 'Candy Express ground must be creamy pastel pink #fbcfe8')
+  assert.equal(THEME_BY_ID.dino.ground, 0x43b548, 'Dino Jungle grass must be rich sunlit green #43b548')
+  assert.equal(THEME_BY_ID.dino.trackBed, 0xa16207, 'Dino Jungle track bed must be warm earthy #a16207')
+  assert.equal(THEME_BY_ID.space.ground, 0x14193b, 'Space Station deck must be deep starry indigo #14193b')
+  assert.equal(THEME_BY_ID.space.rail, 0x22d3ee, 'Space Station rails must be glowing neon cyan')
   assert.equal(THEME_LIST.find((t) => t.id === 'dino').sky, 0x7dd3fc, 'Dino Jungle must have a sunny blue sky')
+
+  // EditCraft 3D's textured crayon definition stays untouched (still 16×16 textured grain).
+  const ecCrayon = resolveTextureDef('', 1)
+  assert.equal(ecCrayon.isCrayon, true, 'EditCraft resolveTextureDef must keep textured crayon grain')
+  assert.equal(ecCrayon.rows.length, 16)
+  assert.equal(ecCrayon.rows[0].length, 16)
 }
-console.log('✔ Color fidelity verified (14 crayon swatches, hue-preserved tinted presets, fixed presets, bright theme palettes)')
+console.log('✔ Color fidelity verified (14 crayon swatches, hue-preserved tinted presets, fixed presets, clean solid theme palettes, untouched EditCraft crayon grain)')
+
+// ---------------------------------------------------------------------------
+// 1c. EditSurf Solid vs Textured Material Cache
+// ---------------------------------------------------------------------------
+{
+  for (const k of ['', null, undefined, 'solid', 'SOLID', 'plain', 'crayon', 'none']) {
+    assert.equal(isSolidTextureKey(k), true, `${String(k)} must be treated as solid`)
+  }
+  for (const k of ['red_brick', 'oak_plank', 'emerald', 'circuit', 'diamond_ore', 'ai:custom']) {
+    assert.equal(isSolidTextureKey(k), false, `${k} must be treated as textured`)
+  }
+
+  const cache = new SurfMaterialCache()
+  for (let c = 1; c <= 14; c++) {
+    const mat = cache.getMaterial(c, '')
+    assert.ok(!mat.map, `Plain crayon ${c} must have NO pixel grain map`)
+    assert.equal(`#${mat.color.getHexString()}`, COLORS[c], `Plain crayon ${c} material.color must match exact hex`)
+    assert.equal(cache.getMaterial(c, 'solid'), mat, `'solid' alias must share the clean solid material for crayon ${c}`)
+    assert.equal(cache.getTexture(c, ''), null, `Plain crayon ${c} must not allocate a noise texture`)
+  }
+
+  const hexMat = cache.getMaterial(1, '', { hex: '#12ab34' })
+  assert.ok(!hexMat.map, 'Custom hex solid block must have NO pixel grain map')
+  assert.equal(`#${hexMat.color.getHexString()}`, '#12ab34', 'Custom hex solid block must keep exact hex color')
+
+  const glowMat = cache.getMaterial(6, '', { hex: '#22d3ee', emissive: 0x22d3ee, emissiveIntensity: 0.72 })
+  assert.ok(!glowMat.map, 'Glowing crystal solid material must have NO pixel grain map')
+  assert.equal(glowMat.emissiveIntensity, 0.72)
+
+  assert.equal(TEXTURE_PRESETS.length, 24, 'All 24 Minecraft pixel texture presets must remain available')
+  for (const preset of TEXTURE_PRESETS) {
+    const mat = cache.getMaterial(2, preset.id)
+    assert.ok(mat.map, `Explicit preset ${preset.id} must render with its 16×16 pixel texture`)
+    assert.equal(mat.map.magFilter, THREE.NearestFilter)
+    assert.equal(mat.map.minFilter, THREE.NearestFilter)
+    assert.equal(mat.color.getHexString(), 'ffffff', `Textured preset ${preset.id} uses white base color so baked texels stay accurate`)
+  }
+
+  const aiTex = generateLocalAiTexture('neon cyber circuit', 'Tester')
+  cache.setCustomTextures({ [aiTex.key]: aiTex })
+  const aiMat = cache.getMaterial(3, aiTex.key)
+  assert.ok(aiMat.map, `Shared AI texture ${aiTex.key} must render with its pixel texture`)
+
+  cache.dispose()
+  assert.equal(cache.materials.size, 0)
+  assert.equal(cache.textures.size, 0)
+}
+console.log('✔ Solid material cache verified (zero-grain crayon/hex blocks + all 24 Minecraft presets & shared AI textures intact)')
 
 // ---------------------------------------------------------------------------
 // 2. Segment Fairness Validation

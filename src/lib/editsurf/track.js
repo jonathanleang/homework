@@ -22,6 +22,17 @@ export function createTrack({ mode = 'endless', course = null, seed = 1 } = {}) 
   let spawnedUntil = START_CLEAR_S
   let prevSegment = null
   let endlessJetpackUntil = -1
+  const skySegIndices = new Set()
+
+  const spawnSkyCoins = (segIdx) => {
+    if (skySegIndices.has(segIdx)) return
+    skySegIndices.add(segIdx)
+    const startS = START_CLEAR_S + segIdx * SEGMENT_LENGTH
+    const skyLane = Math.floor(rng() * 3)
+    for (let k = 0; k < 5; k++) {
+      addCoin(track, skyLane, startS + 2 + k * 2.0, JETPACK_HEIGHT + Math.sin(k * 0.8) * 0.35, () => nextId++)
+    }
+  }
 
   const track = {
     mode,
@@ -42,11 +53,24 @@ export function createTrack({ mode = 'endless', course = null, seed = 1 } = {}) 
         } else {
           const difficulty = Math.min(1, dist / 900)
           seg = generateEndlessSegment(rng, prevSegment, difficulty)
-          if (seg.powerup === 'jetpack') endlessJetpackUntil = spawnedUntil + 75
         }
-        spawnSegment(track, seg, spawnedUntil, rng, () => nextId++, runnerJetpackActive || spawnedUntil < endlessJetpackUntil)
+        if (seg.powerup === 'jetpack') endlessJetpackUntil = Math.max(endlessJetpackUntil, spawnedUntil + 75)
+        const segIdx = Math.round((spawnedUntil - START_CLEAR_S) / SEGMENT_LENGTH)
+        const withSky = runnerJetpackActive || spawnedUntil < endlessJetpackUntil
+        spawnSegment(track, seg, spawnedUntil, rng, () => nextId++)
+        if (withSky) spawnSkyCoins(segIdx)
         prevSegment = seg
         spawnedUntil += SEGMENT_LENGTH
+      }
+      if (runnerJetpackActive) {
+        // Segments inside the 210m look-ahead buffer may already exist when a jetpack is grabbed;
+        // make sure the flight path ahead still has sky coins to collect.
+        const firstSeg = Math.max(0, Math.floor(dist / SEGMENT_LENGTH))
+        const lastSeg = Math.floor((dist + 85) / SEGMENT_LENGTH)
+        for (let i = firstSeg; i <= lastSeg; i++) {
+          if (normCourse && i >= normCourse.segments.length) break
+          spawnSkyCoins(i)
+        }
       }
     },
 
@@ -113,7 +137,7 @@ function addCoin(track, lane, s, y, idFn) {
   track.coins.push({ id: `c${idFn()}`, lane, s, y, collected: false, magnetized: false })
 }
 
-function spawnSegment(track, seg, startS, rng, idFn, skyCoins = false) {
+function spawnSegment(track, seg, startS, rng, idFn) {
   const midS = startS + SEGMENT_LENGTH / 2
 
   for (let lane = 0; lane < 3; lane++) {
@@ -178,12 +202,5 @@ function spawnSegment(track, seg, startS, rng, idFn, skyCoins = false) {
       y: 1.15,
       collected: false,
     })
-  }
-
-  if (skyCoins) {
-    const skyLane = Math.floor(rng() * 3)
-    for (let k = 0; k < 5; k++) {
-      addCoin(track, skyLane, startS + 2 + k * 2.0, JETPACK_HEIGHT + Math.sin(k * 0.8) * 0.35, idFn)
-    }
   }
 }

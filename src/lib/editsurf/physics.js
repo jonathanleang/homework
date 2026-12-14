@@ -4,11 +4,12 @@
  *
  * Track convention:
  * - Runner stays near z = 0 and advances toward -Z.
- * - Track coordinate `s` increases forward; world z = s - state.distance.
+ * - Track coordinate `s` increases forward; world z = state.distance - s.
  * - A train centered at `s` spans [s - L/2, s + L/2]; `frontS = s - L/2` is met first.
  */
 import {
   LANE_X,
+  LANE_WIDTH,
   TRAIN_HEIGHT,
   TRAIN_WIDTH,
   TRAIN_LENGTH,
@@ -236,31 +237,43 @@ function updateTimers(state, dt) {
   }
 }
 
+export function getCoinWorldX(coin) {
+  if (!coin) return 0
+  if (coin.magnetized && Number.isFinite(coin.x)) return coin.x
+  return LANE_X[coin.lane] ?? 0
+}
+
 function collectNearby(state, track, dt) {
   const px = state.x
   const py = state.y + 0.8
   const ps = state.distance
 
-  for (const coin of track.getCoinsInRange(ps - 3, ps + MAGNET_RADIUS + 2)) {
+  for (const coin of track.getCoinsInRange(ps - MAGNET_RADIUS, ps + MAGNET_RADIUS + 2)) {
     if (coin.collected) continue
-    if (state.magnetTimer > 0) {
+    if (state.magnetTimer > 0 && !coin.magnetized) {
       const ds = coin.s - ps
       const dx = (LANE_X[coin.lane] ?? 0) - px
       const dy = (coin.y ?? 0.9) - py
-      const dist = Math.hypot(ds, dx, dy)
-      if (dist < MAGNET_RADIUS) {
+      if (Math.hypot(ds, dx, dy) < MAGNET_RADIUS) {
         coin.magnetized = true
-        const pull = Math.min(1, dt * 9.5)
-        coin.s += (ps - coin.s) * pull
-        coin.laneF = (coin.laneF ?? coin.lane) + ((px / 2.4 + 1) - (coin.laneF ?? coin.lane)) * pull
-        coin.y = (coin.y ?? 0.9) + (py - (coin.y ?? 0.9)) * pull
+        coin.x = LANE_X[coin.lane] ?? 0
       }
     }
-    const coinX = coin.magnetized ? (coin.laneF ?? coin.lane) * 2.4 : (LANE_X[coin.lane] ?? 0)
+    if (coin.magnetized) {
+      // Once magnetized, coins fly all the way into the runner even if the timer expires mid-pull.
+      // Aim slightly ahead of the runner so exponential smoothing doesn't trail outside the pickup window.
+      const pull = Math.min(1, dt * 12)
+      const targetS = ps + Math.max(0.45, state.speed * dt * 1.5)
+      coin.s += (targetS - coin.s) * pull
+      coin.x = getCoinWorldX(coin) + (px - getCoinWorldX(coin)) * pull
+      coin.y = (coin.y ?? 0.9) + (py - (coin.y ?? 0.9)) * pull
+      coin.laneF = coin.x / LANE_WIDTH
+    }
+    const coinX = getCoinWorldX(coin)
     const ds = Math.abs(coin.s - ps)
     const dx = Math.abs(coinX - px)
     const dy = Math.abs((coin.y ?? 0.9) - py)
-    if (ds < 0.95 && dx < 0.95 && dy < 1.15) {
+    if (ds < (coin.magnetized ? 1.15 : 0.95) && dx < 0.95 && dy < 1.15) {
       coin.collected = true
       state.coins += 1
       state.score += 10 * state.multiplier

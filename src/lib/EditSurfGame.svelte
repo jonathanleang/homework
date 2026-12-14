@@ -231,8 +231,9 @@
 
     applyVisualConfig()
     world.setMode('play')
-    world.setTrack(track, playMode)
     world.setSimState(sim)
+    world.setTrack(track, playMode)
+    world.reset()
 
     state.theme = theme
     state.playMode = playMode
@@ -246,6 +247,9 @@
     runStars = 0
     nextDistStar = 200
     nextCoinStar = 25
+    hudAccumulator = 0
+    hornWarning = false
+    if (hornTimer) clearTimeout(hornTimer)
     syncHud()
     if (state.settings.music && state.settings.sound) surfAudio.startMusic()
   }
@@ -385,6 +389,7 @@
     if (reset || !sim || sim.status !== 'running') startRun()
     else {
       world?.setMode('play')
+      world?.setSimState(sim)
       if (state.settings.music && state.settings.sound) surfAudio.startMusic()
     }
   }
@@ -420,10 +425,6 @@
     state.theme = nextTheme
     persist()
     world?.setTheme(nextTheme)
-    if (appMode === 'play') {
-      applyVisualConfig()
-      if (sim) world?.setSimState(sim)
-    }
     surfAudio.play('button')
   }
 
@@ -736,7 +737,6 @@
 
   function playCourse() {
     saveCourse()
-    playMode = 'course'
     enterPlay(true)
   }
 

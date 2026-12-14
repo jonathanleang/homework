@@ -15,9 +15,18 @@ class SurfAudio {
     this.nextNoteTime = 0
   }
 
+  _hasUserGesture() {
+    if (typeof navigator !== 'undefined' && navigator.userActivation) {
+      return navigator.userActivation.hasBeenActive
+    }
+    return false
+  }
+
   _ensureCtx() {
     if (typeof window === 'undefined') return null
     if (get(globalMuted)) return null
+    // Creating or resuming Web Audio before a user gesture triggers browser autoplay warnings.
+    if (!this._hasUserGesture()) return null
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext
       if (!AC) return null

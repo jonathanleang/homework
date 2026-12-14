@@ -38,6 +38,7 @@ import {
   POWERUP_BY_ID,
 } from './constants.js'
 import { RUNNER_GRID, BOARD_GRID, RUNNER_PIVOTS, TRAIN_STYLE_BY_ID, inferRunnerPart } from './presets.js'
+import { getCoinWorldX } from './physics.js'
 
 const TRAIN_HALF = TRAIN_LENGTH / 2
 const RAMP_HALF = RAMP_LENGTH / 2
@@ -79,6 +80,7 @@ export class SurfMaterialCache {
     this.materials = new Map()
     this.geometries = new Map()
     this.basicMaterials = new Map()
+    this.unitBox = new THREE.BoxGeometry(1, 1, 1)
 
     this.hazardTex = makeCanvasTexture16((ctx) => {
       ctx.fillStyle = '#facc15'
@@ -206,11 +208,28 @@ export class SurfMaterialCache {
     return this.geometries.get(shape)
   }
 
+  getPrimitive(kind, ...args) {
+    const key = `${kind}:${args.join(':')}`
+    if (!this.geometries.has(key)) {
+      let geo
+      if (kind === 'sphere') geo = new THREE.SphereGeometry(...args)
+      else if (kind === 'cylinder') geo = new THREE.CylinderGeometry(...args)
+      else if (kind === 'cone') geo = new THREE.ConeGeometry(...args)
+      else if (kind === 'torus') geo = new THREE.TorusGeometry(...args)
+      else if (kind === 'octahedron') geo = new THREE.OctahedronGeometry(...args)
+      else if (kind === 'plane') geo = new THREE.PlaneGeometry(...args)
+      else geo = new THREE.BoxGeometry(...args)
+      this.geometries.set(key, geo)
+    }
+    return this.geometries.get(key)
+  }
+
   dispose() {
     for (const t of this.textures.values()) t?.dispose?.()
     for (const m of this.materials.values()) m.dispose()
     for (const m of this.basicMaterials.values()) m.dispose()
     for (const g of this.geometries.values()) g.dispose()
+    this.unitBox.dispose()
     this.hazardTex?.dispose?.()
     this.checkerTex?.dispose?.()
     this.textures.clear()
@@ -218,6 +237,14 @@ export class SurfMaterialCache {
     this.basicMaterials.clear()
     this.geometries.clear()
   }
+}
+
+function addBox(parent, w, h, d, material, cache, x = 0, y = 0, z = 0) {
+  const mesh = new THREE.Mesh(cache.unitBox, material)
+  mesh.scale.set(w, h, d)
+  mesh.position.set(x, y, z)
+  parent.add(mesh)
+  return mesh
 }
 
 function addBlockMesh(group, blk, cache, unit, pivot) {
@@ -268,13 +295,13 @@ export function buildRunnerRig(blocks, cache) {
   const flameGroup = new THREE.Group()
   flameGroup.position.set(0, -0.9 * u, -1.25 * u)
   const flameOuter = new THREE.Mesh(
-    new THREE.ConeGeometry(0.15, 0.52, 8),
+    cache.getPrimitive('cone', 0.15, 0.52, 8),
     cache.getBasic(0xff7a00, { opacity: 0.88 })
   )
   flameOuter.rotation.x = Math.PI
   flameOuter.position.y = -0.24
   const flameInner = new THREE.Mesh(
-    new THREE.ConeGeometry(0.08, 0.32, 8),
+    cache.getPrimitive('cone', 0.08, 0.32, 8),
     cache.getBasic(0xfef08a, { opacity: 0.95 })
   )
   flameInner.rotation.x = Math.PI
@@ -306,13 +333,15 @@ export function buildBoardMesh(blocks, cache) {
     addBlockMesh(group, blk, cache, u, { x: 0, y: 0, z: 0 })
   }
   // Glowing hover trail ribbon behind the board (+Z)
-  const trailGeo = new THREE.PlaneGeometry(0.72, 2.6)
-  trailGeo.rotateX(-Math.PI / 2)
-  const trail = new THREE.Mesh(trailGeo, cache.getBasic(0x38e8ff, { opacity: 0.62, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }))
+  const trail = new THREE.Mesh(
+    cache.getPrimitive('plane', 0.72, 2.6),
+    cache.getBasic(0x38e8ff, { opacity: 0.62, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
+  )
+  trail.rotation.x = -Math.PI / 2
   trail.position.set(0, -0.08, 1.65)
   group.add(trail)
   const glow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.0, 2.0),
+    cache.getPrimitive('plane', 1.0, 2.0),
     cache.getBasic(0x67e8f9, { opacity: 0.22, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
   )
   glow.rotation.x = -Math.PI / 2
@@ -334,59 +363,34 @@ export function buildOwlInspector(cache) {
   const orangeMat = cache.getMaterial(9, '')
   const blueMat = cache.getMaterial(2, '')
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.25, 0.95), bodyMat)
-  body.position.y = 0.95
-  root.add(body)
-
-  const belly = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.1), cache.getMaterial(4, '', { hex: '#fde68a' }))
-  belly.position.set(0, 0.82, -0.48)
-  root.add(belly)
-
-  const head = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.85, 1.0), bodyMat)
-  head.position.y = 1.85
-  root.add(head)
+  addBox(root, 1.15, 1.25, 0.95, bodyMat, cache, 0, 0.95, 0)
+  addBox(root, 0.72, 0.72, 0.1, cache.getMaterial(4, '', { hex: '#fde68a' }), cache, 0, 0.82, -0.48)
+  const head = addBox(root, 1.32, 0.85, 1.0, bodyMat, cache, 0, 1.85, 0)
 
   // Big white eyes + pupils facing the runner (+Z)
   for (const sx of [-1, 1]) {
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.44, 0.12), whiteMat)
-    eye.position.set(sx * 0.31, 1.92, 0.5)
-    const pupil = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.08), blackMat)
-    pupil.position.set(sx * 0.28, 1.9, 0.58)
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.1, 0.12), blackMat)
-    brow.position.set(sx * 0.31, 2.16, 0.53)
+    addBox(root, 0.44, 0.44, 0.12, whiteMat, cache, sx * 0.31, 1.92, 0.5)
+    addBox(root, 0.18, 0.22, 0.08, blackMat, cache, sx * 0.28, 1.9, 0.58)
+    const brow = addBox(root, 0.48, 0.1, 0.12, blackMat, cache, sx * 0.31, 2.16, 0.53)
     brow.rotation.z = sx * 0.32
-    root.add(eye, pupil, brow)
   }
 
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.3, 4), orangeMat)
+  const beak = new THREE.Mesh(cache.getPrimitive('cone', 0.16, 0.3, 4), orangeMat)
   beak.rotation.x = Math.PI / 2
   beak.position.set(0, 1.68, 0.58)
   root.add(beak)
 
   // Inspector cap
-  const cap = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.22, 0.9), blueMat)
-  cap.position.set(0, 2.36, 0)
-  const brim = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.08, 0.42), blackMat)
-  brim.position.set(0, 2.28, 0.56)
-  const badge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.06), cache.getMaterial(4, '', { hex: '#ffd52e', emissive: 0xf59e0b, emissiveIntensity: 0.3 }))
-  badge.position.set(0, 2.36, 0.47)
-  root.add(cap, brim, badge)
+  addBox(root, 1.1, 0.22, 0.9, blueMat, cache, 0, 2.36, 0)
+  addBox(root, 0.9, 0.08, 0.42, blackMat, cache, 0, 2.28, 0.56)
+  addBox(root, 0.18, 0.14, 0.06, cache.getMaterial(4, '', { hex: '#ffd52e', emissive: 0xf59e0b, emissiveIntensity: 0.3 }), cache, 0, 2.36, 0.47)
 
-  const wingGeo = new THREE.BoxGeometry(0.22, 0.78, 0.72)
-  const wingL = new THREE.Mesh(wingGeo, wingMat)
-  wingL.position.set(-0.68, 1.15, 0)
-  const wingR = new THREE.Mesh(wingGeo, wingMat)
-  wingR.position.set(0.68, 1.15, 0)
-  root.add(wingL, wingR)
+  const wingL = addBox(root, 0.22, 0.78, 0.72, wingMat, cache, -0.68, 1.15, 0)
+  const wingR = addBox(root, 0.22, 0.78, 0.72, wingMat, cache, 0.68, 1.15, 0)
+  addBox(root, 0.32, 0.16, 0.45, orangeMat, cache, -0.3, 0.1, 0.1)
+  addBox(root, 0.32, 0.16, 0.45, orangeMat, cache, 0.3, 0.1, 0.1)
 
-  const footGeo = new THREE.BoxGeometry(0.32, 0.16, 0.45)
-  const footL = new THREE.Mesh(footGeo, orangeMat)
-  footL.position.set(-0.3, 0.1, 0.1)
-  const footR = new THREE.Mesh(footGeo, orangeMat)
-  footR.position.set(0.3, 0.1, 0.1)
-  root.add(footL, footR)
-
-  root.userData = { wingL, wingR, footL, footR, head }
+  root.userData = { wingL, wingR, head }
   return root
 }
 
@@ -425,18 +429,9 @@ function makeTrainMesh(kind, trainCfg, themeCfg, cache, moving = false, ob = nul
   const bodyLen = kind === 'ramp' ? TRAIN_LENGTH - RAMP_LENGTH : TRAIN_LENGTH
   const bodyZ = kind === 'ramp' ? -RAMP_HALF : 0
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH, TRAIN_HEIGHT - 0.22, bodyLen), cache.getMaterial(primary, tex, { hex: primaryHex }))
-  body.position.set(0, (TRAIN_HEIGHT - 0.22) / 2, bodyZ)
-  group.add(body)
-
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH - 0.16, 0.22, bodyLen - 0.08), cache.getMaterial(roofColor, roofTex, { hex: roofHex }))
-  roof.position.set(0, TRAIN_HEIGHT - 0.11, bodyZ)
-  group.add(roof)
-
-  // Undercarriage skirt
-  const skirt = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH + 0.08, 0.28, bodyLen - 0.2), cache.getMaterial(8, '', { hex: '#475569' }))
-  skirt.position.set(0, 0.14, bodyZ)
-  group.add(skirt)
+  addBox(group, TRAIN_WIDTH, TRAIN_HEIGHT - 0.22, bodyLen, cache.getMaterial(primary, tex, { hex: primaryHex }), cache, 0, (TRAIN_HEIGHT - 0.22) / 2, bodyZ)
+  addBox(group, TRAIN_WIDTH - 0.16, 0.22, bodyLen - 0.08, cache.getMaterial(roofColor, roofTex, { hex: roofHex }), cache, 0, TRAIN_HEIGHT - 0.11, bodyZ)
+  addBox(group, TRAIN_WIDTH + 0.08, 0.28, bodyLen - 0.2, cache.getMaterial(8, '', { hex: '#475569' }), cache, 0, 0.14, bodyZ)
 
   // Side windows (3 per side): dark solid tinted glass
   const winMat = cache.getMaterial(6, '', {
@@ -444,17 +439,12 @@ function makeTrainMesh(kind, trainCfg, themeCfg, cache, moving = false, ob = nul
     emissive: moving ? 0x22d3ee : 0x38bdf8,
     emissiveIntensity: moving ? 0.42 : 0.26,
   })
-  const winGeo = new THREE.BoxGeometry(0.06, 0.62, 1.45)
+  const stripeMat = cache.getMaterial(accent, '', { hex: accentHex })
   for (const side of [-1, 1]) {
     for (let i = -1; i <= 1; i++) {
-      const w = new THREE.Mesh(winGeo, winMat)
-      w.position.set(side * (TRAIN_WIDTH / 2 + 0.01), 1.55, bodyZ + i * 2.55)
-      group.add(w)
+      addBox(group, 0.06, 0.62, 1.45, winMat, cache, side * (TRAIN_WIDTH / 2 + 0.01), 1.55, bodyZ + i * 2.55)
     }
-    // Solid accent stripe along side
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, bodyLen - 0.3), cache.getMaterial(accent, '', { hex: accentHex }))
-    stripe.position.set(side * (TRAIN_WIDTH / 2 + 0.02), 0.72, bodyZ)
-    group.add(stripe)
+    addBox(group, 0.05, 0.22, bodyLen - 0.3, stripeMat, cache, side * (TRAIN_WIDTH / 2 + 0.02), 0.72, bodyZ)
   }
 
   if (kind === 'ramp') {
@@ -464,61 +454,45 @@ function makeTrainMesh(kind, trainCfg, themeCfg, cache, moving = false, ob = nul
     wedge.position.set(0, TRAIN_HEIGHT / 2, TRAIN_HALF - RAMP_HALF)
     group.add(wedge)
 
-    const rampStripe = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH * 0.55, 0.06, RAMP_LENGTH * 0.92), cache.getMaterial(5, 'checker'))
+    const rampStripe = addBox(group, TRAIN_WIDTH * 0.55, 0.06, RAMP_LENGTH * 0.92, cache.getMaterial(5, 'checker'), cache, 0, TRAIN_HEIGHT / 2 + 0.05, TRAIN_HALF - RAMP_HALF)
     rampStripe.rotation.x = Math.atan2(TRAIN_HEIGHT, RAMP_LENGTH)
-    rampStripe.position.set(0, TRAIN_HEIGHT / 2 + 0.05, TRAIN_HALF - RAMP_HALF)
-    group.add(rampStripe)
   } else {
     // Front cab face at local +Z (approach side): dual windows + center door + headlights
     const frontZ = TRAIN_HALF + 0.02
     const doorMat = cache.getMaterial(primary, tex, { hex: primaryHex })
-    const trimMat = cache.getMaterial(14, '')
-    const cabTrim = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH - 0.18, 0.92, 0.06), trimMat)
-    cabTrim.position.set(0, 1.56, frontZ)
-    group.add(cabTrim)
+    addBox(group, TRAIN_WIDTH - 0.18, 0.92, 0.06, cache.getMaterial(14, ''), cache, 0, 1.56, frontZ)
     for (const sx of [-1, 1]) {
-      const cabWin = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.64, 0.08), winMat)
-      cabWin.position.set(sx * 0.56, 1.6, frontZ + 0.02)
-      group.add(cabWin)
+      addBox(group, 0.58, 0.64, 0.08, winMat, cache, sx * 0.56, 1.6, frontZ + 0.02)
     }
-    const door = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.5, 0.08), doorMat)
-    door.position.set(0, 1.06, frontZ + 0.02)
-    const doorWin = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.44, 0.1), winMat)
-    doorWin.position.set(0, 1.48, frontZ + 0.03)
-    group.add(door, doorWin)
-
-    const bumper = new THREE.Mesh(new THREE.BoxGeometry(TRAIN_WIDTH - 0.1, 0.26, 0.18), cache.getMaterial(8, '', { hex: '#475569' }))
-    bumper.position.set(0, 0.24, TRAIN_HALF + 0.04)
-    group.add(bumper)
+    addBox(group, 0.42, 1.5, 0.08, doorMat, cache, 0, 1.06, frontZ + 0.02)
+    addBox(group, 0.28, 0.44, 0.1, winMat, cache, 0, 1.48, frontZ + 0.03)
+    addBox(group, TRAIN_WIDTH - 0.1, 0.26, 0.18, cache.getMaterial(8, '', { hex: '#475569' }), cache, 0, 0.24, TRAIN_HALF + 0.04)
+    const lampMat = cache.getBasic(moving ? 0xfef9c3 : 0xfde047)
+    const tailMat = cache.getBasic(0xef4444)
     for (const sx of [-1, 1]) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.18, 0.07), cache.getBasic(moving ? 0xfef9c3 : 0xfde047))
-      lamp.position.set(sx * 0.74, 0.62, TRAIN_HALF + 0.06)
-      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, 0.075), cache.getBasic(0xef4444))
-      tail.position.set(sx * 0.48, 0.62, TRAIN_HALF + 0.06)
-      group.add(lamp, tail)
+      addBox(group, 0.28, 0.18, 0.07, lampMat, cache, sx * 0.74, 0.62, TRAIN_HALF + 0.06)
+      addBox(group, 0.12, 0.18, 0.075, tailMat, cache, sx * 0.48, 0.62, TRAIN_HALF + 0.06)
     }
   }
 
   // Roof AC / cargo detail blocks so roof-hopping reads clearly in 3D
-  const roofBox = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.16, 1.3), cache.getMaterial(14, '', { hex: '#cbd5e1' }))
-  roofBox.position.set(0, TRAIN_HEIGHT + 0.04, bodyZ - 1.4)
-  group.add(roofBox)
+  addBox(group, 0.9, 0.16, 1.3, cache.getMaterial(14, '', { hex: '#cbd5e1' }), cache, 0, TRAIN_HEIGHT + 0.04, bodyZ - 1.4)
 
   if (moving) {
     // Glowing headlights on the approach face (+Z) + light beam cones
     const lightMat = cache.getBasic(0xfef9c3)
     const beamMat = cache.getBasic(0xfde047, { opacity: 0.18, blending: THREE.AdditiveBlending })
+    const lampGeo = cache.getPrimitive('sphere', 0.17, 10, 10)
+    const beamGeo = cache.getPrimitive('cone', 0.85, 4.2, 10, 1, true)
     for (const sx of [-1, 1]) {
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 10), lightMat)
+      const lamp = new THREE.Mesh(lampGeo, lightMat)
       lamp.position.set(sx * 0.62, 0.85, TRAIN_HALF + 0.08)
-      const beam = new THREE.Mesh(new THREE.ConeGeometry(0.85, 4.2, 10, 1, true), beamMat)
+      const beam = new THREE.Mesh(beamGeo, beamMat)
       beam.rotation.x = -Math.PI / 2
       beam.position.set(sx * 0.62, 0.85, TRAIN_HALF + 2.1)
       group.add(lamp, beam)
     }
-    const hornBar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.16, 0.16), cache.getMaterial(1, '', { emissive: 0xef4444, emissiveIntensity: 0.8 }))
-    hornBar.position.set(0, 2.48, TRAIN_HALF - 0.3)
-    group.add(hornBar)
+    addBox(group, 1.1, 0.16, 0.16, cache.getMaterial(1, '', { emissive: 0xef4444, emissiveIntensity: 0.8 }), cache, 0, 2.48, TRAIN_HALF - 0.3)
   }
 
   return group
@@ -528,32 +502,18 @@ function makeBarrierMesh(type, cache) {
   const group = new THREE.Group()
   const postMat = cache.getMaterial(8, '', { hex: '#475569' })
   if (type === 'low_barrier') {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.42, 0.22), cache.getMaterial(4, '', { hex: '#facc15' }))
-    bar.position.y = LOW_BARRIER_HEIGHT - 0.21
-    group.add(bar)
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.18, 0.24), cache.getPatternMaterial('hazard'))
-    stripe.position.y = LOW_BARRIER_HEIGHT - 0.12
-    group.add(stripe)
+    addBox(group, 1.95, 0.42, 0.22, cache.getMaterial(4, '', { hex: '#facc15' }), cache, 0, LOW_BARRIER_HEIGHT - 0.21, 0)
+    addBox(group, 1.98, 0.18, 0.24, cache.getPatternMaterial('hazard'), cache, 0, LOW_BARRIER_HEIGHT - 0.12, 0)
     for (const sx of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, LOW_BARRIER_HEIGHT, 0.18), postMat)
-      post.position.set(sx * 0.82, LOW_BARRIER_HEIGHT / 2, 0)
-      group.add(post)
+      addBox(group, 0.16, LOW_BARRIER_HEIGHT, 0.18, postMat, cache, sx * 0.82, LOW_BARRIER_HEIGHT / 2, 0)
     }
   } else {
     // High barrier: overhead gantry with open bottom (roll under!)
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(2.0, HIGH_BARRIER_TOP - HIGH_BARRIER_BOTTOM, 0.2), cache.getMaterial(1, '', { hex: '#ef4444' }))
-    panel.position.y = (HIGH_BARRIER_BOTTOM + HIGH_BARRIER_TOP) / 2
-    group.add(panel)
-    const topStripe = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.14, 0.22), cache.getMaterial(14, ''))
-    topStripe.position.y = HIGH_BARRIER_TOP - 0.1
-    group.add(topStripe)
-    const haz = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.22, 0.22), cache.getPatternMaterial('hazard'))
-    haz.position.y = HIGH_BARRIER_BOTTOM + 0.11
-    group.add(haz)
+    addBox(group, 2.0, HIGH_BARRIER_TOP - HIGH_BARRIER_BOTTOM, 0.2, cache.getMaterial(1, '', { hex: '#ef4444' }), cache, 0, (HIGH_BARRIER_BOTTOM + HIGH_BARRIER_TOP) / 2, 0)
+    addBox(group, 2.02, 0.14, 0.22, cache.getMaterial(14, ''), cache, 0, HIGH_BARRIER_TOP - 0.1, 0)
+    addBox(group, 2.04, 0.22, 0.22, cache.getPatternMaterial('hazard'), cache, 0, HIGH_BARRIER_BOTTOM + 0.11, 0)
     for (const sx of [-1, 1]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, HIGH_BARRIER_TOP, 0.16), postMat)
-      post.position.set(sx * 1.06, HIGH_BARRIER_TOP / 2, 0)
-      group.add(post)
+      addBox(group, 0.14, HIGH_BARRIER_TOP, 0.16, postMat, cache, sx * 1.06, HIGH_BARRIER_TOP / 2, 0)
     }
   }
   return group
@@ -563,14 +523,14 @@ function makePowerupMesh(kind, cache) {
   const group = new THREE.Group()
   const info = POWERUP_BY_ID[kind] || POWERUP_BY_ID.magnet
   const color = new THREE.Color(info.color || '#38bdf8').getHex()
-  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), cache.getBasic(color))
+  const core = new THREE.Mesh(cache.getPrimitive('octahedron', 0.34, 0), cache.getBasic(color))
   group.add(core)
   const bubble = new THREE.Mesh(
-    new THREE.SphereGeometry(0.54, 14, 12),
+    cache.getPrimitive('sphere', 0.54, 14, 12),
     cache.getBasic(color, { opacity: 0.24, blending: THREE.AdditiveBlending })
   )
   group.add(bubble)
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.045, 6, 20), cache.getBasic(0xffffff, { opacity: 0.8 }))
+  const ring = new THREE.Mesh(cache.getPrimitive('torus', 0.58, 0.045, 6, 20), cache.getBasic(0xffffff, { opacity: 0.8 }))
   ring.rotation.x = Math.PI / 2
   group.add(ring)
   group.userData = { core, ring, kind }
@@ -580,18 +540,11 @@ function makePowerupMesh(kind, cache) {
 function makeFinishGate(cache) {
   const group = new THREE.Group()
   const checkMat = cache.getPatternMaterial('checker')
-  const postGeo = new THREE.BoxGeometry(0.42, 4.4, 0.42)
   for (const sx of [-1, 1]) {
-    const post = new THREE.Mesh(postGeo, checkMat)
-    post.position.set(sx * 4.1, 2.2, 0)
-    group.add(post)
+    addBox(group, 0.42, 4.4, 0.42, checkMat, cache, sx * 4.1, 2.2, 0)
   }
-  const top = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.85, 0.45), checkMat)
-  top.position.set(0, 4.15, 0)
-  group.add(top)
-  const banner = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.55, 0.12), cache.getMaterial(4, 'gold_block', { emissive: 0xeab308, emissiveIntensity: 0.35 }))
-  banner.position.set(0, 3.55, 0.1)
-  group.add(banner)
+  addBox(group, 8.6, 0.85, 0.45, checkMat, cache, 0, 4.15, 0)
+  addBox(group, 4.6, 0.55, 0.12, cache.getMaterial(4, 'gold_block', { emissive: 0xeab308, emissiveIntensity: 0.35 }), cache, 0, 3.55, 0.1)
   return group
 }
 
@@ -677,6 +630,8 @@ export class EditSurfWorld3D {
     this.coinPool = []
     this.powerupPools = { jetpack: [], magnet: [], sneakers: [], multiplier: [], board: [] }
     this.scenerySlots = []
+    this._sceneryThemeId = null
+    this._prevFrameDist = 0
     this.particles = []
     this.particleGeo = new THREE.BoxGeometry(0.13, 0.13, 0.13)
 
@@ -708,6 +663,7 @@ export class EditSurfWorld3D {
     this._handleResize()
 
     this.clock = new THREE.Timer()
+    if (typeof document !== 'undefined') this.clock.connect(document)
     this.simState = null
     this._loop = this._loop.bind(this)
     this.rafId = requestAnimationFrame(this._loop)
@@ -730,7 +686,7 @@ export class EditSurfWorld3D {
   _buildTrackEnvironment() {
     // Clean smooth solid ground plane (no pixel noise / shimmering static)
     this.groundMat = new THREE.MeshLambertMaterial({ color: 0x4ade80 })
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(70, 420), this.groundMat)
+    const ground = new THREE.Mesh(this.cache.getPrimitive('plane', 70, 420), this.groundMat)
     ground.rotation.x = -Math.PI / 2
     ground.position.set(0, -0.24, -165)
     this.envGroup.add(ground)
@@ -739,29 +695,20 @@ export class EditSurfWorld3D {
     this.bedMat = new THREE.MeshLambertMaterial({ color: 0x7b8794 })
     this.railMat = new THREE.MeshLambertMaterial({ color: 0xeef2f6 })
     this.sidewalkMat = new THREE.MeshLambertMaterial({ color: 0xe5e7eb })
-    const bedGeo = new THREE.BoxGeometry(2.18, 0.14, 420)
-    const railGeo = new THREE.BoxGeometry(0.09, 0.12, 420)
-    const walkGeo = new THREE.BoxGeometry(1.6, 0.12, 420)
     for (const sx of [-4.55, 4.55]) {
-      const walk = new THREE.Mesh(walkGeo, this.sidewalkMat)
-      walk.position.set(sx, -0.15, -165)
-      this.envGroup.add(walk)
+      addBox(this.envGroup, 1.6, 0.12, 420, this.sidewalkMat, this.cache, sx, -0.15, -165)
     }
     for (const lx of LANE_X) {
-      const bed = new THREE.Mesh(bedGeo, this.bedMat)
-      bed.position.set(lx, -0.12, -165)
-      this.envGroup.add(bed)
+      addBox(this.envGroup, 2.18, 0.14, 420, this.bedMat, this.cache, lx, -0.12, -165)
       for (const off of [-0.68, 0.68]) {
-        const rail = new THREE.Mesh(railGeo, this.railMat)
-        rail.position.set(lx + off, -0.01, -165)
-        this.envGroup.add(rail)
+        addBox(this.envGroup, 0.09, 0.12, 420, this.railMat, this.cache, lx + off, -0.01, -165)
       }
     }
 
     // Scrolling sleepers via InstancedMesh
     this.sleeperCountPerLane = 88
     this.sleeperSpacing = 2.35
-    const sleeperGeo = new THREE.BoxGeometry(1.82, 0.08, 0.3)
+    const sleeperGeo = this.cache.getPrimitive('box', 1.82, 0.08, 0.3)
     this.sleeperMat = new THREE.MeshLambertMaterial({ color: 0x8b5a2b })
     this.sleepers = new THREE.InstancedMesh(sleeperGeo, this.sleeperMat, this.sleeperCountPerLane * 3)
     this.sleepers.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
@@ -771,17 +718,11 @@ export class EditSurfWorld3D {
     this.spaceBorderGroup = new THREE.Group()
     this.laneBorderMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.45 })
     this.deckEdgeMat = new THREE.MeshLambertMaterial({ color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 0.8 })
-    const laneBorderGeo = new THREE.BoxGeometry(0.07, 0.035, 420)
     for (const bx of [-3.62, -1.2, 1.2, 3.62]) {
-      const strip = new THREE.Mesh(laneBorderGeo, this.laneBorderMat)
-      strip.position.set(bx, -0.04, -165)
-      this.spaceBorderGroup.add(strip)
+      addBox(this.spaceBorderGroup, 0.07, 0.035, 420, this.laneBorderMat, this.cache, bx, -0.04, -165)
     }
-    const deckEdgeGeo = new THREE.BoxGeometry(0.12, 0.14, 420)
     for (const ex of [-5.42, 5.42]) {
-      const edge = new THREE.Mesh(deckEdgeGeo, this.deckEdgeMat)
-      edge.position.set(ex, -0.12, -165)
-      this.spaceBorderGroup.add(edge)
+      addBox(this.spaceBorderGroup, 0.12, 0.14, 420, this.deckEdgeMat, this.cache, ex, -0.12, -165)
     }
     this.spaceBorderGroup.visible = false
     this.envGroup.add(this.spaceBorderGroup)
@@ -884,7 +825,15 @@ export class EditSurfWorld3D {
       this.railMat.emissive = new THREE.Color(0xcbd5e1)
       this.railMat.emissiveIntensity = 0.25
     }
-    // Clear pooled obstacles so theme-specific train colors refresh immediately.
+    this._refreshTrainMeshes()
+    if (this._sceneryThemeId !== cfg.id) {
+      this._rebuildScenery(cfg)
+    }
+  }
+
+  _refreshTrainMeshes() {
+    // Clear pooled trains so theme/style-specific train colors refresh immediately.
+    // Geometries and materials live in SurfMaterialCache, so dropped groups are pure GC.
     for (const key of ['train', 'ramp', 'moving_train']) {
       for (const m of this.obstaclePools[key]) this.trackObjGroup.remove(m)
       this.obstaclePools[key] = []
@@ -897,26 +846,21 @@ export class EditSurfWorld3D {
         }
       }
     }
-    this._rebuildScenery(cfg)
   }
 
   _makeSceneryItem(cfg, rng) {
     const g = new THREE.Group()
+    const cache = this.cache
     const variant = Math.floor(rng() * 4)
     if (cfg.scenery === 'city') {
       if (variant === 3) {
         // Sidewalk park tree: solid planter/lawn + pixel oak trunk & leafy canopy accents
-        const planter = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.45, 1.7), this.cache.getMaterial(14, '', { hex: '#e5e7eb' }))
-        planter.position.y = 0.05
-        const grassTop = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.12, 1.5), this.cache.getMaterial(3, '', { hex: '#4ade80' }))
-        grassTop.position.y = 0.3
-        const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.7, 0.34), this.cache.getMaterial(12, 'oak_log'))
-        trunk.position.y = 1.1
-        g.add(planter, grassTop, trunk)
+        addBox(g, 1.7, 0.45, 1.7, cache.getMaterial(14, '', { hex: '#e5e7eb' }), cache, 0, 0.05, 0)
+        addBox(g, 1.5, 0.12, 1.5, cache.getMaterial(3, '', { hex: '#4ade80' }), cache, 0, 0.3, 0)
+        addBox(g, 0.34, 1.7, 0.34, cache.getMaterial(12, 'oak_log'), cache, 0, 1.1, 0)
         for (let i = 0; i < 3; i++) {
-          const leaf = new THREE.Mesh(new THREE.BoxGeometry(1.8 - i * 0.42, 0.65, 1.8 - i * 0.42), this.cache.getMaterial(3, 'leaves'))
-          leaf.position.set(0, 1.95 + i * 0.48, 0)
-          g.add(leaf)
+          const size = 1.8 - i * 0.42
+          addBox(g, size, 0.65, size, cache.getMaterial(3, 'leaves'), cache, 0, 1.95 + i * 0.48, 0)
         }
       } else {
         // Clean solid colorful city towers (coral, sky blue, sunny yellow, cream, mint)
@@ -933,16 +877,11 @@ export class EditSurfWorld3D {
         const st = rng() < 0.2
           ? { col: 1, hex: '', tex: 'red_brick' }
           : solidStyles[Math.floor(rng() * solidStyles.length)]
-        const bld = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), this.cache.getMaterial(st.col, st.tex, { hex: st.hex }))
-        bld.position.y = h / 2 - 0.2
-        g.add(bld)
-        const cornice = new THREE.Mesh(new THREE.BoxGeometry(w + 0.24, 0.26, w + 0.24), this.cache.getMaterial(14, ''))
-        cornice.position.y = h - 0.08
-        const baseTrim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.12, 0.42, w + 0.12), this.cache.getMaterial(14, ''))
-        baseTrim.position.y = 0.02
-        g.add(cornice, baseTrim)
-        const winMat = this.cache.getMaterial(6, '', { hex: '#7dd3fc', emissive: 0x38bdf8, emissiveIntensity: 0.2 })
-        const sillMat = this.cache.getMaterial(14, '')
+        addBox(g, w, h, w, cache.getMaterial(st.col, st.tex, { hex: st.hex }), cache, 0, h / 2 - 0.2, 0)
+        const trimMat = cache.getMaterial(14, '')
+        addBox(g, w + 0.24, 0.26, w + 0.24, trimMat, cache, 0, h - 0.08, 0)
+        addBox(g, w + 0.12, 0.42, w + 0.12, trimMat, cache, 0, 0.02, 0)
+        const winMat = cache.getMaterial(6, '', { hex: '#7dd3fc', emissive: 0x38bdf8, emissiveIntensity: 0.2 })
         const paneW = Math.min(0.52, w * 0.24)
         const offsets = w > 3.1 ? [-w * 0.28, 0, w * 0.28] : [-w * 0.23, w * 0.23]
         for (let wy = 1.2; wy < h - 0.6; wy += 1.35) {
@@ -950,22 +889,15 @@ export class EditSurfWorld3D {
             for (const face of [-1, 1]) {
               const zf = face * (w / 2 + 0.03)
               const xf = face * (w / 2 + 0.03)
-              const winZ = new THREE.Mesh(new THREE.BoxGeometry(paneW, 0.68, 0.05), winMat)
-              winZ.position.set(off, wy, zf)
-              const sillZ = new THREE.Mesh(new THREE.BoxGeometry(paneW + 0.1, 0.08, 0.09), sillMat)
-              sillZ.position.set(off, wy - 0.37, zf)
-              const winX = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.68, paneW), winMat)
-              winX.position.set(xf, wy, off)
-              const sillX = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.08, paneW + 0.1), sillMat)
-              sillX.position.set(xf, wy - 0.37, off)
-              g.add(winZ, sillZ, winX, sillX)
+              addBox(g, paneW, 0.68, 0.05, winMat, cache, off, wy, zf)
+              addBox(g, paneW + 0.1, 0.08, 0.09, trimMat, cache, off, wy - 0.37, zf)
+              addBox(g, 0.05, 0.68, paneW, winMat, cache, xf, wy, off)
+              addBox(g, 0.09, 0.08, paneW + 0.1, trimMat, cache, xf, wy - 0.37, off)
             }
           }
         }
         if (rng() > 0.45) {
-          const roofTree = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.8, 0.9), this.cache.getMaterial(3, 'leaves'))
-          roofTree.position.set((rng() - 0.5) * w * 0.4, h + 0.45, (rng() - 0.5) * w * 0.4)
-          g.add(roofTree)
+          addBox(g, 0.9, 0.8, 0.9, cache.getMaterial(3, 'leaves'), cache, (rng() - 0.5) * w * 0.4, h + 0.45, (rng() - 0.5) * w * 0.4)
         }
       }
     } else if (cfg.scenery === 'candy') {
@@ -976,38 +908,38 @@ export class EditSurfWorld3D {
         { col: 13, hex: '#6ee7b7' },
       ]
       const { col, hex } = candyPalette[Math.floor(rng() * candyPalette.length)]
-      const whiteMat = this.cache.getMaterial(14, '')
+      const whiteMat = cache.getMaterial(14, '')
       if (variant % 2 === 0) {
         // Glossy solid-color lollipop with white stick & crisp white swirl rings
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.19, 2.2, 10), whiteMat)
+        const trunk = new THREE.Mesh(cache.getPrimitive('cylinder', 0.15, 0.19, 2.2, 10), whiteMat)
         trunk.position.y = 0.9
         const pop = new THREE.Mesh(
-          new THREE.CylinderGeometry(1.05, 1.05, 0.34, 24),
-          this.cache.getMaterial(col, '', { hex, emissive: hex, emissiveIntensity: 0.12 })
+          cache.getPrimitive('cylinder', 1.05, 1.05, 0.34, 24),
+          cache.getMaterial(col, '', { hex, emissive: hex, emissiveIntensity: 0.12 })
         )
         pop.rotation.x = Math.PI / 2
         pop.position.y = 2.3
-        const popRim = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.17, 10, 24), whiteMat)
+        const popRim = new THREE.Mesh(cache.getPrimitive('torus', 0.88, 0.17, 10, 24), whiteMat)
         popRim.position.y = 2.3
-        const swirl = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.11, 8, 20), whiteMat)
+        const swirl = new THREE.Mesh(cache.getPrimitive('torus', 0.46, 0.11, 8, 20), whiteMat)
         swirl.position.set(0, 2.3, 0.18)
-        const center = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), whiteMat)
+        const center = new THREE.Mesh(cache.getPrimitive('sphere', 0.18, 12, 10), whiteMat)
         center.position.set(0, 2.3, 0.2)
         g.add(trunk, pop, popRim, swirl, center)
       } else {
         // Smooth solid gumdrop sphere with clean cream sugar frosting cap
         const r = 0.85 + rng() * 0.5
         const gum = new THREE.Mesh(
-          new THREE.SphereGeometry(r, 18, 14),
-          this.cache.getMaterial(col, '', { hex, emissive: hex, emissiveIntensity: 0.08 })
+          cache.getPrimitive('sphere', 1, 18, 14),
+          cache.getMaterial(col, '', { hex, emissive: hex, emissiveIntensity: 0.08 })
         )
-        gum.scale.y = 0.8
+        gum.scale.set(r, r * 0.8, r)
         gum.position.y = r * 0.55
         const frost = new THREE.Mesh(
-          new THREE.SphereGeometry(r * 0.72, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.42),
-          this.cache.getMaterial(14, '', { hex: '#fff7ed' })
+          cache.getPrimitive('sphere', 1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.42),
+          cache.getMaterial(14, '', { hex: '#fff7ed' })
         )
-        frost.scale.y = 0.8
+        frost.scale.set(r * 0.72, r * 0.72 * 0.8, r * 0.72)
         frost.position.y = r * 0.55 + r * 0.18
         g.add(gum, frost)
       }
@@ -1015,27 +947,20 @@ export class EditSurfWorld3D {
       if (variant !== 3) {
         // Lush sunlit Minecraft oak tree
         const h = 2.3 + rng() * 2.3
-        const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.52, h, 0.52), this.cache.getMaterial(12, 'oak_log'))
-        trunk.position.y = h / 2 - 0.2
-        g.add(trunk)
+        addBox(g, 0.52, h, 0.52, cache.getMaterial(12, 'oak_log'), cache, 0, h / 2 - 0.2, 0)
         for (let i = 0; i < 3; i++) {
           const size = i === 0 ? 2.3 : i === 1 ? 1.85 : 1.2
-          const leaf = new THREE.Mesh(new THREE.BoxGeometry(size, 0.8, size), this.cache.getMaterial(3, 'leaves'))
-          leaf.position.set((rng() - 0.5) * 0.3, h + i * 0.58 - 0.25, (rng() - 0.5) * 0.3)
-          g.add(leaf)
+          addBox(g, size, 0.8, size, cache.getMaterial(3, 'leaves'), cache, (rng() - 0.5) * 0.3, h + i * 0.58 - 0.25, (rng() - 0.5) * 0.3)
         }
       } else {
         // Mossy pixel sandstone & stone-brick ruins with jungle ferns
         const ruinH = 0.9 + rng() * 1.1
-        const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.1, ruinH, 1.1), this.cache.getMaterial(4, 'sand'))
-        pillar.position.y = ruinH / 2 - 0.15
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.28, 1.35), this.cache.getMaterial(9, 'stone_brick', { hex: '#d6b27c' }))
-        cap.position.y = ruinH - 0.05
-        const moss = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.1, 1.38), this.cache.getMaterial(13, 'leaves'))
-        moss.position.y = ruinH + 0.12
-        const fern = new THREE.Mesh(new THREE.ConeGeometry(0.6, 1.25, 5), this.cache.getMaterial(3, 'leaves'))
+        addBox(g, 1.1, ruinH, 1.1, cache.getMaterial(4, 'sand'), cache, 0, ruinH / 2 - 0.15, 0)
+        addBox(g, 1.35, 0.28, 1.35, cache.getMaterial(9, 'stone_brick', { hex: '#d6b27c' }), cache, 0, ruinH - 0.05, 0)
+        addBox(g, 1.38, 0.1, 1.38, cache.getMaterial(13, 'leaves'), cache, 0, ruinH + 0.12, 0)
+        const fern = new THREE.Mesh(cache.getPrimitive('cone', 0.6, 1.25, 5), cache.getMaterial(3, 'leaves'))
         fern.position.set(0.95, 0.42, 0.45)
-        g.add(pillar, cap, moss, fern)
+        g.add(fern)
       }
     } else {
       // Space Station: crisp solid glowing crystals, clean pylons & smooth ringed planets
@@ -1043,17 +968,17 @@ export class EditSurfWorld3D {
         const gemCol = variant === 0 ? 6 : 10
         const gemHex = variant === 0 ? '#22d3ee' : '#c084fc'
         const gemEmissive = variant === 0 ? 0x22d3ee : 0xa855f7
-        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.75, 0.4, 6), this.cache.getMaterial(14, '', { hex: '#cbd5e1' }))
+        const base = new THREE.Mesh(cache.getPrimitive('cylinder', 0.55, 0.75, 0.4, 6), cache.getMaterial(14, '', { hex: '#cbd5e1' }))
         base.position.y = 0
         const crystal = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.68, 0),
-          this.cache.getMaterial(gemCol, '', { hex: gemHex, emissive: gemEmissive, emissiveIntensity: 0.72, flatShading: true })
+          cache.getPrimitive('octahedron', 0.68, 0),
+          cache.getMaterial(gemCol, '', { hex: gemHex, emissive: gemEmissive, emissiveIntensity: 0.72, flatShading: true })
         )
         crystal.position.y = 1.1
         crystal.scale.y = 1.75
         const shard = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.34, 0),
-          this.cache.getMaterial(variant === 0 ? 10 : 6, '', {
+          cache.getPrimitive('octahedron', 0.34, 0),
+          cache.getMaterial(variant === 0 ? 10 : 6, '', {
             hex: variant === 0 ? '#c084fc' : '#22d3ee',
             emissive: variant === 0 ? 0xa855f7 : 0x22d3ee,
             emissiveIntensity: 0.72,
@@ -1064,30 +989,28 @@ export class EditSurfWorld3D {
         shard.scale.y = 1.6
         g.add(base, crystal, shard)
       } else if (variant === 1) {
-        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.38, 3.2, 0.38), this.cache.getMaterial(14, '', { hex: '#e2e8f0' }))
-        pylon.position.y = 1.4
-        const band = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.35, 0.44), this.cache.getMaterial(4, '', { hex: '#ffd52e', emissive: 0xf59e0b, emissiveIntensity: 0.3 }))
-        band.position.y = 2.2
+        addBox(g, 0.38, 3.2, 0.38, cache.getMaterial(14, '', { hex: '#e2e8f0' }), cache, 0, 1.4, 0)
+        addBox(g, 0.44, 0.35, 0.44, cache.getMaterial(4, '', { hex: '#ffd52e', emissive: 0xf59e0b, emissiveIntensity: 0.3 }), cache, 0, 2.2, 0)
         const beacon = new THREE.Mesh(
-          new THREE.SphereGeometry(0.26, 12, 10),
-          this.cache.getMaterial(6, '', { hex: '#22d3ee', emissive: 0x22d3ee, emissiveIntensity: 0.95 })
+          cache.getPrimitive('sphere', 0.26, 12, 10),
+          cache.getMaterial(6, '', { hex: '#22d3ee', emissive: 0x22d3ee, emissiveIntensity: 0.95 })
         )
         beacon.position.y = 3.15
-        g.add(pylon, band, beacon)
+        g.add(beacon)
       } else {
         // Smooth solid colorful floating ringed planet in the starry indigo sky
         const planetCol = [11, 10, 6, 4][Math.floor(rng() * 4)]
         const planet = new THREE.Mesh(
-          new THREE.SphereGeometry(1.15, 22, 16),
-          this.cache.getMaterial(planetCol, '', { emissive: 0x312e81, emissiveIntensity: 0.28 })
+          cache.getPrimitive('sphere', 1.15, 22, 16),
+          cache.getMaterial(planetCol, '', { emissive: 0x312e81, emissiveIntensity: 0.28 })
         )
         const ring = new THREE.Mesh(
-          new THREE.TorusGeometry(1.75, 0.16, 8, 32),
-          this.cache.getMaterial(4, '', { hex: '#ffd52e', emissive: 0xfacc15, emissiveIntensity: 0.35 })
+          cache.getPrimitive('torus', 1.75, 0.16, 8, 32),
+          cache.getMaterial(4, '', { hex: '#ffd52e', emissive: 0xfacc15, emissiveIntensity: 0.35 })
         )
         ring.rotation.x = Math.PI / 2.35
         ring.rotation.z = 0.28
-        const moon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 10), this.cache.getMaterial(14, '', { hex: '#f1f5f9' }))
+        const moon = new THREE.Mesh(cache.getPrimitive('sphere', 0.32, 14, 10), cache.getMaterial(14, '', { hex: '#f1f5f9' }))
         moon.position.set(1.5, 0.85, 0.4)
         g.add(planet, ring, moon)
         g.position.y = 3.2 + rng() * 4.5
@@ -1097,10 +1020,9 @@ export class EditSurfWorld3D {
   }
 
   _rebuildScenery(cfg) {
-    for (const slot of this.scenerySlots) {
-      this.sceneryGroup.remove(slot.group)
-    }
+    this.sceneryGroup.clear()
     this.scenerySlots = []
+    this._sceneryThemeId = cfg.id
     let seed = 12345 + cfg.id.length * 977
     const rng = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0
@@ -1113,10 +1035,19 @@ export class EditSurfWorld3D {
       const group = this._makeSceneryItem(cfg, rng)
       const s = 0.85 + rng() * 0.55
       group.scale.setScalar(s)
-      group.position.set(side * distFromTrack, 0, 14 - Math.floor(i / 2) * 13.5 - rng() * 4)
+      const baseX = side * distFromTrack
+      const baseY = group.position.y
+      const baseZ = 14 - Math.floor(i / 2) * 13.5 - rng() * 4
+      group.position.set(baseX, baseY, baseZ)
       group.rotation.y = rng() * Math.PI * 2
       this.sceneryGroup.add(group)
-      this.scenerySlots.push({ group, side, rng })
+      this.scenerySlots.push({ group, side, rng, baseX, baseY, baseZ })
+    }
+  }
+
+  _resetSceneryPositions() {
+    for (const slot of this.scenerySlots) {
+      slot.group.position.set(slot.baseX, slot.baseY, slot.baseZ)
     }
   }
 
@@ -1134,19 +1065,7 @@ export class EditSurfWorld3D {
 
   setTrainConfig(cfg) {
     this.trainCfg = cfg
-    // Reset pooled trains so they pick up the new style/textures on next acquire.
-    for (const key of ['train', 'ramp', 'moving_train']) {
-      for (const m of this.obstaclePools[key]) this.trackObjGroup.remove(m)
-      this.obstaclePools[key] = []
-    }
-    if (this.track) {
-      for (const ob of this.track.obstacles) {
-        if (ob._mesh) {
-          this.trackObjGroup.remove(ob._mesh)
-          ob._mesh = null
-        }
-      }
-    }
+    this._refreshTrainMeshes()
   }
 
   setMode(mode, opts = {}) {
@@ -1161,19 +1080,71 @@ export class EditSurfWorld3D {
       if (opts.blocks) this.syncStudioBlocks(opts.blocks)
       this.resetStudioCamera()
     }
+    this.clock.reset()
+  }
+
+  clearTrackObjects() {
+    if (this.track) {
+      for (const ob of this.track.obstacles || []) this._releaseObstacle(ob)
+      for (const coin of this.track.coins || []) this._releaseCoin(coin)
+      for (const pu of this.track.powerups || []) this._releasePowerup(pu)
+    }
+    // Sweep any stray track meshes so no orphaned coins/obstacles/power-ups survive a restart.
+    this.trackObjGroup.clear()
+  }
+
+  reset() {
+    this.clearTrackObjects()
+    this.shake = 0
+    this._prevFrameDist = this.simState?.distance ?? 0
+    for (const p of this.particles) {
+      p.life = 0
+      p.mesh.visible = false
+    }
+    this.runnerSlot.visible = true
+    this.runnerSlot.position.set(this.simState?.x ?? 0, this.simState?.y ?? 0, 0)
+    this.boardSlot.visible = false
+    this.boardSlot.position.set(this.simState?.x ?? 0, (this.simState?.y ?? 0) - 0.14, 0.05)
+    this.boardSlot.rotation.set(0, 0, 0)
+    if (this.runnerRig) {
+      const u = this.runnerRig.userData
+      u.lean.rotation.set(0, 0, 0)
+      u.lean.scale.set(1, 1, 1)
+      u.body.position.y = 0
+      u.head.rotation.set(0, 0, 0)
+      u.armL.rotation.set(0, 0, 0.06)
+      u.armR.rotation.set(0, 0, -0.06)
+      u.legL.rotation.set(0, 0, 0)
+      u.legR.rotation.set(0, 0, 0)
+      u.flameGroup.visible = false
+    }
+    this.chaser.position.set(0, 0.1, 10.5)
+    this.chaser.userData.head.rotation.set(0, 0, 0)
+    this.camera.position.set(0, 4.35, 7.5)
+    if (this.camera.fov !== 55) {
+      this.camera.fov = 55
+      this.camera.updateProjectionMatrix()
+    }
+    this._resetSceneryPositions()
+    this._updateSleepersAndScenery(this._prevFrameDist, 0)
+    this.clock.reset()
   }
 
   setTrack(track, playMode = 'endless') {
+    if (track !== this.track) this.clearTrackObjects()
     this.track = track
     this.playMode = playMode
+    this._prevFrameDist = this.simState?.distance ?? 0
     this.finishGate.visible = playMode === 'course' && Number.isFinite(track?.finishS)
     if (this.finishGate.visible) {
       this.finishGate.position.z = (this.simState?.distance || 0) - track.finishS
     }
+    this.clock.reset()
   }
 
   setSimState(state) {
     this.simState = state
+    this._prevFrameDist = state?.distance ?? 0
   }
 
   // ==========================================================================
@@ -1182,11 +1153,7 @@ export class EditSurfWorld3D {
   _buildStudioPad() {
     for (const obj of this.studioDisposable) {
       this.studioGroup.remove(obj)
-      obj.geometry?.dispose?.()
-      if (obj.material && !Object.values(this.cache.materials).includes(obj.material)) {
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose?.())
-        else obj.material.dispose?.()
-      }
+      if (obj.userData.ownMaterial) obj.material?.dispose?.()
     }
     this.studioDisposable = []
     this.studioHitMeshes = []
@@ -1198,30 +1165,21 @@ export class EditSurfWorld3D {
 
     const padW = w * u + 0.7
     const padD = d * u + 0.7
-    const base = new THREE.Mesh(
-      new THREE.BoxGeometry(padW + 0.2, 0.16, padD + 0.2),
-      this.cache.getMaterial(8, '', { hex: '#94a3b8' })
-    )
-    base.position.y = -0.1
-    this.studioGroup.add(base)
-    this.studioDisposable.push(base)
+    addBox(this.studioGroup, padW + 0.2, 0.16, padD + 0.2, this.cache.getMaterial(8, '', { hex: '#94a3b8' }), this.cache, 0, -0.1, 0)
 
-    const tileGeo = new THREE.BoxGeometry(u * 0.97, 0.04, u * 0.97)
     for (let x = grid.minX; x <= grid.maxX; x++) {
       for (let z = grid.minZ; z <= grid.maxZ; z++) {
-        const t = new THREE.Mesh(tileGeo, this.cache.getMaterial((x + z) % 2 === 0 ? 14 : 6, ''))
-        t.position.set(x * u, -0.01, z * u)
-        this.studioGroup.add(t)
+        const t = addBox(this.studioGroup, u * 0.97, 0.04, u * 0.97, this.cache.getMaterial((x + z) % 2 === 0 ? 14 : 6, ''), this.cache, x * u, -0.01, z * u)
         this.studioDisposable.push(t)
       }
     }
 
-    const hitGeo = new THREE.PlaneGeometry(w * u, d * u)
-    hitGeo.rotateX(-Math.PI / 2)
     const hitMat = new THREE.MeshBasicMaterial({ visible: false })
-    const hit = new THREE.Mesh(hitGeo, hitMat)
+    const hit = new THREE.Mesh(this.cache.getPrimitive('plane', w * u, d * u), hitMat)
+    hit.rotation.x = -Math.PI / 2
     hit.position.y = 0.005
     hit.userData.isGround = true
+    hit.userData.ownMaterial = true
     this.studioGroup.add(hit)
     this.studioDisposable.push(hit)
     this.studioHitMeshes.push(hit)
@@ -1276,9 +1234,8 @@ export class EditSurfWorld3D {
     }
 
     // Invisible hit boxes for each block cell so clicks place/remove reliably
-    if (!this.studioHitGeo) this.studioHitGeo = new THREE.BoxGeometry(1, 1, 1)
     for (const blk of this.studioBlocks) {
-      const hitMesh = new THREE.Mesh(this.studioHitGeo, this.cache.getBasic(0xffffff, { opacity: 0.001 }))
+      const hitMesh = new THREE.Mesh(this.cache.unitBox, this.cache.getBasic(0xffffff, { opacity: 0.001 }))
       hitMesh.scale.setScalar(grid.unit)
       hitMesh.position.set(blk.x * grid.unit, (blk.y + 0.5) * grid.unit, blk.z * grid.unit)
       hitMesh.userData.block = blk
@@ -1373,9 +1330,9 @@ export class EditSurfWorld3D {
         emissive: 0xf59e0b,
         emissiveIntensity: 0.38,
       })
-      mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.1, 20), coinMat)
+      mesh = new THREE.Mesh(this.cache.getPrimitive('cylinder', 0.34, 0.34, 0.1, 20), coinMat)
       mesh.rotation.z = Math.PI / 2
-      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.045, 8, 20), this.cache.getBasic(0xffe066))
+      const rim = new THREE.Mesh(this.cache.getPrimitive('torus', 0.33, 0.045, 8, 20), this.cache.getBasic(0xffe066))
       rim.rotation.y = Math.PI / 2
       mesh.add(rim)
     }
@@ -1503,8 +1460,7 @@ export class EditSurfWorld3D {
         continue
       }
       const mesh = this._acquireCoin(coin)
-      const cx = coin.magnetized ? (coin.laneF ?? coin.lane) * 2.4 : (LANE_X[coin.lane] ?? 0)
-      mesh.position.set(cx, coin.y ?? 0.95, z)
+      mesh.position.set(getCoinWorldX(coin), coin.y ?? 0.95, z)
       mesh.rotation.y = elapsed * 4.5 + coin.s * 0.1
     }
 
@@ -1533,7 +1489,7 @@ export class EditSurfWorld3D {
     }
   }
 
-  _updateSleepersAndScenery(dist, dt) {
+  _updateSleepersAndScenery(dist, forwardDelta) {
     const m = new THREE.Matrix4()
     const spacing = this.sleeperSpacing
     const offset = dist % spacing
@@ -1547,9 +1503,8 @@ export class EditSurfWorld3D {
     }
     this.sleepers.instanceMatrix.needsUpdate = true
 
-    const scroll = (this.simState?.speed ?? 11) * dt
     for (const slot of this.scenerySlots) {
-      slot.group.position.z += scroll
+      slot.group.position.z += forwardDelta
       if (slot.group.position.z > 22) {
         slot.group.position.z -= 205
         slot.group.position.x = slot.side * (6.2 + slot.rng() * 9)
@@ -1710,7 +1665,11 @@ export class EditSurfWorld3D {
       if (this.mode !== 'play') {
         // Mode may have changed inside onFrame (e.g. game over -> studio)
       } else {
-        this._updateSleepersAndScenery(state.distance, state.status === 'running' ? dt : 0)
+        const forwardDelta = state.status === 'running' && state.distance > this._prevFrameDist
+          ? state.distance - this._prevFrameDist
+          : 0
+        this._prevFrameDist = state.distance
+        this._updateSleepersAndScenery(state.distance, forwardDelta)
         this._syncTrackObjects(state, dt, elapsed)
         this._animateRunner(state, dt, elapsed)
         this._updatePlayCamera(state, dt)
@@ -1877,7 +1836,13 @@ export class EditSurfWorld3D {
     this.deckEdgeMat.dispose()
     this.starfield.geometry.dispose()
     this.starMat.dispose()
-    this.studioHitGeo?.dispose?.()
+    this.eraseBox.geometry.dispose()
+    this.eraseBox.material.dispose()
+    for (const obj of this.studioDisposable) {
+      if (obj.userData.ownMaterial) obj.material?.dispose?.()
+    }
+    this.studioDisposable = []
+    this.clock.dispose?.()
     this.cache.dispose()
     this.renderer.dispose()
   }

@@ -14,9 +14,11 @@ import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import {
   LANE_X,
+  LANE_WIDTH,
   TRAIN_HEIGHT,
   TRAIN_LENGTH,
   RAMP_LENGTH,
+  JETPACK_HEIGHT,
   THEME_LIST,
   THEME_BY_ID,
   THEME_IDS,
@@ -50,6 +52,8 @@ import {
   requestJump,
   requestRoll,
   activateHoverboard,
+  applyPowerup,
+  getCoinWorldX,
   getObstacleSurfaceAt,
   sampleTrackSurface,
   explodeNearbyObstacles,
@@ -68,7 +72,7 @@ import {
   resolveTextureDef,
   compileTextureRows,
 } from '../src/lib/editcraft/blockTextures.js'
-import { SurfMaterialCache, isSolidTextureKey } from '../src/lib/editsurf/world3d.js'
+import { SurfMaterialCache, EditSurfWorld3D, isSolidTextureKey } from '../src/lib/editsurf/world3d.js'
 import { COLORS } from '../src/lib/editdash/palette.js'
 import { SHAPE_IDS } from '../src/lib/editcraft/shapes.js'
 import {
@@ -558,6 +562,286 @@ const finSim = createRunnerState({ distance: finTrack.finishS - 0.1 })
 stepRunner(finSim, null, 1 / 60, finTrack)
 assert.equal(finSim.status, 'finished')
 console.log('✔ Head-on crash, hoverboard shield save/explosion, stumble + Owl Inspector chaser, barriers & finish gate verified')
+
+// ---------------------------------------------------------------------------
+// 4b. World Lifecycle Regression: Restarts, Coin/Magnet/Jetpack Cleanup & Mode/Theme Switches
+// ---------------------------------------------------------------------------
+function createHeadlessWorld(themeId = 'city') {
+  const world = Object.create(EditSurfWorld3D.prototype)
+  world.cache = new SurfMaterialCache()
+  world.themeId = themeId
+  world.track = null
+  world.simState = null
+  world.playMode = 'endless'
+  world.trackObjGroup = new THREE.Group()
+  world.obstaclePools = { train: [], ramp: [], moving_train: [], low_barrier: [], high_barrier: [] }
+  world.coinPool = []
+  world.powerupPools = { jetpack: [], magnet: [], sneakers: [], multiplier: [], board: [] }
+  world.particles = []
+  world.finishGate = new THREE.Group()
+  world.finishGate.visible = false
+  world.clock = new THREE.Timer()
+  world._prevFrameDist = 0
+  world.scene = new THREE.Scene()
+  world.groundMat = new THREE.MeshLambertMaterial()
+  world.bedMat = new THREE.MeshLambertMaterial()
+  world.railMat = new THREE.MeshLambertMaterial()
+  world.sleeperMat = new THREE.MeshLambertMaterial()
+  world.sidewalkMat = new THREE.MeshLambertMaterial()
+  world.spaceBorderGroup = new THREE.Group()
+  world.starfield = new THREE.Points()
+  world.hemi = new THREE.HemisphereLight()
+  world.sun = new THREE.DirectionalLight()
+  world.fill = new THREE.DirectionalLight()
+  world.sceneryGroup = new THREE.Group()
+  world.scenerySlots = []
+  world._sceneryThemeId = null
+  world.setTheme(themeId)
+  return world
+}
+
+function wireTrackToWorld(track, sim, world, playMode = 'endless') {
+  track.onReleaseObstacle = (ob) => world._releaseObstacle(ob)
+  track.onReleaseCoin = (c) => world._releaseCoin(c)
+  track.onReleasePowerup = (p) => world._releasePowerup(p)
+  sim.finishS = track.finishS
+  world.setSimState(sim)
+  world.setTrack(track, playMode)
+  world.clearTrackObjects()
+}
+
+function stepGameFrame(world, sim, track, dt = 1 / 60, elapsed = 0) {
+  if (sim.status === 'running') {
+    track.ensureAhead?.(sim.distance, sim.jetpackTimer > 0)
+    track.pruneBehind?.(sim.distance)
+    stepRunner(sim, null, dt, track)
+  }
+  world._syncTrackObjects(sim, dt, elapsed)
+}
+
+function assertNoZombieMeshes(world, sim, label) {
+  const { track } = world
+  world._syncTrackObjects(sim, 0, 0)
+  const expected = new Set()
+  const dist = sim.distance
+  for (const ob of track.obstacles) {
+    if (ob.destroyed) {
+      assert.equal(ob._mesh ?? null, null, `${label}: destroyed obstacle ${ob.id} must not retain a mesh`)
+      continue
+    }
+    const z = dist - ob.s
+    if (z >= -175 && z <= 24) {
+      assert.ok(ob._mesh, `${label}: visible obstacle ${ob.id} missing mesh`)
+      expected.add(ob._mesh)
+    } else {
+      assert.equal(ob._mesh ?? null, null, `${label}: off-window obstacle ${ob.id} must be pooled`)
+    }
+  }
+  for (const c of track.coins) {
+    if (c.collected) {
+      assert.equal(c._mesh ?? null, null, `${label}: collected coin ${c.id} must release its mesh`)
+      continue
+    }
+    const z = dist - c.s
+    if (z >= -175 && z <= 10) {
+      assert.ok(c._mesh, `${label}: visible coin ${c.id} missing mesh`)
+      expected.add(c._mesh)
+    } else {
+      assert.equal(c._mesh ?? null, null, `${label}: off-window coin ${c.id} must be pooled`)
+    }
+  }
+  for (const p of track.powerups) {
+    if (p.collected) {
+      assert.equal(p._mesh ?? null, null, `${label}: collected powerup ${p.id} must release its mesh`)
+      continue
+    }
+    const z = dist - p.s
+    if (z >= -175 && z <= 10) {
+      assert.ok(p._mesh, `${label}: visible powerup ${p.id} missing mesh`)
+      expected.add(p._mesh)
+    } else {
+      assert.equal(p._mesh ?? null, null, `${label}: off-window powerup ${p.id} must be pooled`)
+    }
+  }
+  assert.equal(world.trackObjGroup.children.length, expected.size, `${label}: trackObjGroup child count must equal active track meshes (no zombies)`)
+  for (const child of world.trackObjGroup.children) {
+    assert.ok(expected.has(child), `${label}: orphaned mesh found in trackObjGroup`)
+  }
+  const pooled = [
+    ...world.coinPool,
+    ...Object.values(world.obstaclePools).flat(),
+    ...Object.values(world.powerupPools).flat(),
+  ]
+  for (const m of pooled) {
+    assert.equal(m.parent, null, `${label}: pooled mesh must not remain attached to scene`)
+    assert.equal(m.visible, false, `${label}: pooled mesh must be hidden`)
+  }
+}
+
+// 4b-i. Repeated crash -> Play Again restart cycles: IDs, coin motion, zero leaks, collection advances.
+{
+  const world = createHeadlessWorld('city')
+  let prevTrack = null
+  for (let run = 1; run <= 5; run++) {
+    const sim = createRunnerState()
+    const track = createTrack({ mode: 'endless', seed: 1000 + run })
+    wireTrackToWorld(track, sim, world, 'endless')
+    assertNoZombieMeshes(world, sim, `Run ${run} start`)
+
+    const ids = new Set()
+    for (const item of [...track.obstacles, ...track.coins, ...track.powerups]) {
+      assert.ok(!ids.has(item.id), `Run ${run}: duplicate id ${item.id}`)
+      ids.add(item.id)
+    }
+    if (prevTrack) {
+      for (const item of [...prevTrack.obstacles, ...prevTrack.coins, ...prevTrack.powerups]) {
+        assert.equal(item._mesh ?? null, null, `Run ${run}: previous run item ${item.id} still holds a mesh`)
+      }
+    }
+
+    // Place a guaranteed coin line in the clear starting zone (s < 26) so collection is deterministic on every seed.
+    for (let k = 0; k < 3; k++) {
+      track.coins.push({ id: `restart-coin-${k}`, lane: 1, s: 8 + k * 2, y: 0.95, collected: false, magnetized: false })
+    }
+    let prevZ = new Map()
+    for (let frame = 0; frame < 240 && sim.status === 'running'; frame++) {
+      stepGameFrame(world, sim, track, 1 / 60, frame / 60)
+      assertNoZombieMeshes(world, sim, `Run ${run} frame ${frame}`)
+      for (const c of track.coins) {
+        if (!c._mesh) continue
+        const z = c._mesh.position.z
+        if (prevZ.has(c.id)) {
+          assert.ok(z > prevZ.get(c.id) + 0.01, `Run ${run}: coin ${c.id} froze at z=${z.toFixed(3)}`)
+        }
+        prevZ.set(c.id, z)
+      }
+    }
+    assert.ok(sim.coins > 0, `Run ${run}: coin collection must advance after restart (got ${sim.coins})`)
+
+    // Crash into a head-on train and restart.
+    sim.status = 'gameover'
+    sim.endReason = 'crash'
+    world.triggerShake?.(0.75)
+    prevTrack = track
+  }
+  world.cache.dispose()
+}
+console.log('✔ Repeated restart cycles verified (unique IDs, 100% coins moving, 0 zombie meshes, collection advancing after every restart)')
+
+// 4b-ii. Magnet attraction in all 3 lanes, mid-flight magnet expiry, and Jetpack sky coin cleanup.
+{
+  const world = createHeadlessWorld('city')
+  for (let lane = 0; lane < 3; lane++) {
+    const sim = createRunnerState({ lane, x: LANE_X[lane], magnetTimer: 0.2 })
+    const adjacent = lane === 0 ? 1 : lane - 1
+    const coins = [
+      { id: `m${lane}-a`, lane, s: 2.2, y: 0.95, collected: false, magnetized: false },
+      { id: `m${lane}-b`, lane: adjacent, s: 3.1, y: 0.95, collected: false, magnetized: false },
+      { id: `m${lane}-c`, lane: adjacent, s: -0.8, y: 1.0, collected: false, magnetized: false },
+    ]
+    const track = createTrack({ mode: 'endless', seed: 300 + lane })
+    track.obstacles.length = 0
+    track.coins.length = 0
+    track.powerups.length = 0
+    track.coins.push(...coins)
+    wireTrackToWorld(track, sim, world, 'endless')
+    let elapsed = 0
+    for (let frame = 0; frame < 120; frame++) {
+      elapsed += 1 / 60
+      stepGameFrame(world, sim, track, 1 / 60, elapsed)
+    }
+    assert.equal(sim.coins, 3, `Magnet (lane ${lane}, expiring mid-flight) must collect all 3 nearby coins, got ${sim.coins}`)
+    for (const c of coins) {
+      assert.equal(c.collected, true, `Magnet (lane ${lane}): ${c.id} must be collected`)
+      assert.ok(!track.coins.includes(c), `Magnet (lane ${lane}): collected coin ${c.id} must be pruned from track`)
+    }
+    assertNoZombieMeshes(world, sim, `Magnet lane ${lane}`)
+    assert.equal(getCoinWorldX({ lane, magnetized: false }), LANE_X[lane])
+    assert.equal(getCoinWorldX({ lane: 1, magnetized: true, x: 0.25 }), 0.25)
+    assert.ok(Math.abs(LANE_WIDTH - 2.4) < 1e-9)
+  }
+
+  // Jetpack flight collects sky coins and leaves zero meshes behind after expiry & restart.
+  const jetWorld = createHeadlessWorld('space')
+  const jetSim = createRunnerState()
+  const jetTrack = createTrack({ mode: 'endless', seed: 77 })
+  wireTrackToWorld(jetTrack, jetSim, jetWorld, 'endless')
+  applyPowerup(jetSim, 'jetpack')
+  let jetElapsed = 0
+  let sawSkyCoin = false
+  for (let frame = 0; frame < 600 && jetSim.status === 'running'; frame++) {
+    jetElapsed += 1 / 60
+    stepGameFrame(jetWorld, jetSim, jetTrack, 1 / 60, jetElapsed)
+    if (jetTrack.coins.some((c) => (c.y ?? 0) > JETPACK_HEIGHT - 0.6)) sawSkyCoin = true
+    if (jetSim.jetpackTimer <= 0 && frame > 480) break
+  }
+  assert.ok(sawSkyCoin, 'Jetpack flight must spawn sky coins')
+  assert.ok(jetSim.coins > 0, 'Jetpack flight must collect coins')
+  assertNoZombieMeshes(jetWorld, jetSim, 'Jetpack flight')
+  const oldJetItems = [...jetTrack.obstacles, ...jetTrack.coins, ...jetTrack.powerups]
+  const nextSim = createRunnerState()
+  const nextTrack = createTrack({ mode: 'endless', seed: 78 })
+  wireTrackToWorld(nextTrack, nextSim, jetWorld, 'endless')
+  for (const item of oldJetItems) assert.equal(item._mesh ?? null, null, 'Jetpack restart must release every old coin/obstacle/powerup mesh')
+  assertNoZombieMeshes(jetWorld, nextSim, 'Post-jetpack restart')
+  jetWorld.cache.dispose()
+  world.cache.dispose()
+}
+console.log('✔ Magnet (all 3 lanes + mid-flight expiry) & Jetpack sky-coin collection/cleanup verified')
+
+// 4b-iii. Endless <-> My Course mode switches, finish gate -> Play Again, and mid-run theme switches.
+{
+  const world = createHeadlessWorld('city')
+  let sim = createRunnerState()
+  let track = createTrack({ mode: 'endless', seed: 5 })
+  wireTrackToWorld(track, sim, world, 'endless')
+  assert.equal(world.finishGate.visible, false, 'Endless mode must hide finish gate')
+
+  for (let frame = 0; frame < 90; frame++) stepGameFrame(world, sim, track, 1 / 60, frame / 60)
+  const prevCoinMeshes = track.coins.filter((c) => c._mesh).map((c) => c._mesh)
+
+  // Switch to My Course mid-run (Studio/Course -> Run My Course).
+  sim = createRunnerState()
+  track = createTrack({ mode: 'course', course: PRESET_COURSES[0], seed: 9 })
+  wireTrackToWorld(track, sim, world, 'course')
+  assert.equal(world.finishGate.visible, true, 'Course mode must show finish gate')
+  for (const m of prevCoinMeshes) assert.notEqual(m.parent, world.trackObjGroup, 'Endless -> Course must detach all endless coin meshes')
+  assertNoZombieMeshes(world, sim, 'Endless -> Course')
+
+  // Mid-run theme switches: coins keep moving and zero meshes leak.
+  let elapsed = 2
+  for (const themeId of ['candy', 'dino', 'space', 'city']) {
+    world.setTheme(themeId)
+    assert.equal(world.themeId, themeId)
+    const sceneryCount = world.sceneryGroup.children.length
+    world.setTheme(themeId)
+    assert.equal(world.sceneryGroup.children.length, sceneryCount, 'Re-applying same theme must not duplicate scenery')
+    const before = new Map(track.coins.filter((c) => c._mesh).map((c) => [c.id, c._mesh.position.z]))
+    for (let frame = 0; frame < 30; frame++) {
+      elapsed += 1 / 60
+      stepGameFrame(world, sim, track, 1 / 60, elapsed)
+    }
+    assertNoZombieMeshes(world, sim, `Theme switch ${themeId}`)
+    for (const [id, z0] of before) {
+      const c = track.coins.find((x) => x.id === id)
+      if (c?._mesh) assert.ok(c._mesh.position.z > z0 + 1, `Theme ${themeId}: coin ${id} must keep moving after theme switch`)
+    }
+  }
+
+  // Reach finish gate -> Course Complete -> Play Again -> Endless Mix.
+  sim.distance = track.finishS - 0.05
+  stepGameFrame(world, sim, track, 1 / 60, elapsed)
+  assert.equal(sim.status, 'finished', 'Course run must finish at the finish gate')
+  sim = createRunnerState()
+  track = createTrack({ mode: 'endless', seed: 11 })
+  wireTrackToWorld(track, sim, world, 'endless')
+  assert.equal(world.finishGate.visible, false, 'Course -> Endless Mix must hide finish gate')
+  for (let frame = 0; frame < 120; frame++) stepGameFrame(world, sim, track, 1 / 60, elapsed + frame / 60)
+  assert.ok(sim.coins > 0 || sim.distance > 15, 'Endless Mix after course finish must advance cleanly')
+  assertNoZombieMeshes(world, sim, 'Course -> Endless Mix')
+  world.cache.dispose()
+}
+console.log('✔ Mode switches (Endless <-> My Course, finish -> Play Again) & mid-run theme switches verified (0 stuck/zombie meshes)')
 
 // ---------------------------------------------------------------------------
 // 5. Lossless EDITSURF1: Share Codes (incl. embedded custom AI textures)

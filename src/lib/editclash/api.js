@@ -405,7 +405,7 @@ export async function fetchClashWorldReplays({ id, token } = {}) {
           id: r.id,
           stars: Number(r.stars) || 0,
           destructionPct: Number(r.destructionPct ?? r.destruction ?? r.destruction_pct) || 0,
-          attacker: String(r.attackerName || r.attacker || r.authorName || r.author_name || 'Raider'),
+          attacker: String(r.attackerName || r.attacker || r.authorName || r.author_name || '').trim() || 'Guest',
           replay: {
             v: 1,
             baseId: r.replay?.baseId || `world-${numericId}`,

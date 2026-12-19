@@ -75,7 +75,7 @@ function sanitizeProfile(raw, username = 'Builder') {
   const defenseLog = Array.isArray(src.defenseLog)
     ? src.defenseLog.slice(0, 30).map((d, i) => ({
         id: String(d.id || `def_${i}`),
-        attacker: String(d.attacker || 'Raider').slice(0, 18),
+        attacker: String(d.attacker || '').trim().slice(0, 18) || 'Guest',
         stars: Math.max(0, Math.min(3, Math.round(Number(d.stars) || 0))),
         destructionPct: Math.max(0, Math.min(100, Math.round(Number(d.destructionPct) || 0))),
         ticks: Math.max(0, Math.round(Number(d.ticks) || 0)),

@@ -146,6 +146,7 @@ export class ClashMaterialCache {
       else if (kind === 'plane') geo = new THREE.PlaneGeometry(...args)
       else if (kind === 'ring') geo = new THREE.RingGeometry(...args)
       else if (kind === 'circle') geo = new THREE.CircleGeometry(...args)
+      else if (kind === 'star') geo = makeStarGeometry(...args)
       else geo = new THREE.BoxGeometry(...args)
       this.geometries.set(key, geo)
     }
@@ -181,13 +182,31 @@ function addPrim(parent, kind, args, material, cache, x = 0, y = 0, z = 0) {
   return mesh
 }
 
-function makeBlobShadow(cache, radius = 0.5) {
-  const mat = cache.getBasic(0x0f172a, { opacity: 0.32, map: cache.shadowTex })
+function makeStarGeometry(radius = 0.22, depth = 0.08) {
+  const shape = new THREE.Shape()
+  const inner = radius * 0.45
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? radius : inner
+    const a = (i / 10) * Math.PI * 2 - Math.PI / 2
+    const x = Math.cos(a) * r
+    const y = -Math.sin(a) * r
+    if (i === 0) shape.moveTo(x, y)
+    else shape.lineTo(x, y)
+  }
+  shape.closePath()
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false })
+  geo.center()
+  return geo
+}
+
+function makeBlobShadow(cache, radius = 0.5, opacity = 0.22) {
+  const mat = cache.getBasic(0x0f172a, { opacity, map: cache.shadowTex })
   const m = new THREE.Mesh(cache.getPrimitive('plane', 1, 1), mat)
   m.rotation.x = -Math.PI / 2
   m.scale.setScalar(radius * 2)
-  m.position.y = 0.018
+  m.position.y = 0.012
   m.renderOrder = 1
+  m.raycast = () => {}
   return m
 }
 
@@ -234,77 +253,121 @@ export function buildBuildingModel(type, cache, style = {}, neighborWalls = null
 
   switch (type) {
     case 'town_hall': {
-      addBox(root, 1.82, 0.24, 1.82, stoneMat, cache, 0, 0.12, 0)
-      addBox(root, 1.58, 0.72, 1.58, creamMat, cache, 0, 0.58, 0)
-      // Timber frame corners
-      for (const sx of [-0.72, 0.72]) {
-        for (const sz of [-0.72, 0.72]) {
-          addBox(root, 0.14, 0.74, 0.14, darkWoodMat, cache, sx, 0.58, sz)
+      // Stone-trimmed castle plinth
+      addBox(root, 1.92, 0.22, 1.92, stoneMat, cache, 0, 0.11, 0)
+      addBox(root, 1.72, 0.1, 1.72, cache.getMaterial(8, '', { hex: '#cbd5e1' }), cache, 0, 0.26, 0)
+      // Main cream keep walls
+      addBox(root, 1.46, 0.74, 1.46, creamMat, cache, 0, 0.66, 0)
+      // Arched golden gate + dark doorway on front (+Z)
+      addBox(root, 0.52, 0.58, 0.08, goldMat, cache, 0, 0.52, 0.74)
+      addPrim(root, 'cylinder', [0.26, 0.26, 0.08, 12, 1, false, 0, Math.PI], goldMat, cache, 0, 0.8, 0.74).rotation.x = Math.PI / 2
+      addBox(root, 0.36, 0.5, 0.09, darkWoodMat, cache, 0, 0.47, 0.77)
+      addPrim(root, 'cylinder', [0.18, 0.18, 0.09, 10, 1, false, 0, Math.PI], darkWoodMat, cache, 0, 0.72, 0.77).rotation.x = Math.PI / 2
+      addBox(root, 0.04, 0.48, 0.03, goldMat, cache, 0, 0.46, 0.82)
+      // Windows with golden sills
+      const glassMat = cache.getMaterial(6, '', { hex: '#7dd3fc', emissive: 0x38bdf8, emissiveIntensity: 0.35 })
+      for (const sx of [-0.48, 0.48]) {
+        addBox(root, 0.24, 0.28, 0.06, goldMat, cache, sx, 0.68, 0.74)
+        addBox(root, 0.15, 0.18, 0.07, glassMat, cache, sx, 0.68, 0.76)
+      }
+      // Crenellated main battlements
+      addBox(root, 1.58, 0.1, 1.58, cache.getMaterial(8, '', { hex: '#cbd5e1' }), cache, 0, 1.06, 0)
+      for (let i = -2; i <= 2; i++) {
+        for (const s of [-0.72, 0.72]) {
+          addBox(root, 0.16, 0.16, 0.14, whiteMat, cache, i * 0.3, 1.16, s)
+          addBox(root, 0.14, 0.16, 0.16, whiteMat, cache, s, 1.16, i * 0.3)
         }
       }
-      // Door & windows on front (+Z)
-      addBox(root, 0.38, 0.5, 0.08, darkWoodMat, cache, 0, 0.45, 0.81)
-      addBox(root, 0.1, 0.1, 0.04, goldMat, cache, 0.12, 0.45, 0.86)
-      const glassMat = cache.getMaterial(6, '', { hex: '#7dd3fc', emissive: 0x38bdf8, emissiveIntensity: 0.3 })
-      for (const sx of [-0.46, 0.46]) {
-        addBox(root, 0.24, 0.24, 0.06, whiteMat, cache, sx, 0.66, 0.81)
-        addBox(root, 0.16, 0.16, 0.07, glassMat, cache, sx, 0.66, 0.83)
+      // 4 corner crenellated turrets with pitched castle-accent roofs
+      for (const sx of [-0.74, 0.74]) {
+        for (const sz of [-0.74, 0.74]) {
+          addBox(root, 0.34, 0.96, 0.34, stoneMat, cache, sx, 0.68, sz)
+          addBox(root, 0.4, 0.08, 0.4, cache.getMaterial(8, '', { hex: '#cbd5e1' }), cache, sx, 1.18, sz)
+          for (const [ox, oz] of [[-0.13, -0.13], [0.13, -0.13], [-0.13, 0.13], [0.13, 0.13]]) {
+            addBox(root, 0.09, 0.12, 0.09, whiteMat, cache, sx + ox, 1.27, sz + oz)
+          }
+          makePitchedRoof(root, 0.46, 0.46, 0.34, roofMat, cache, sx, 1.46, sz)
+        }
       }
-      // First tier roof
-      addBox(root, 1.82, 0.14, 1.82, roofMat, cache, 0, 0.99, 0)
-      makePitchedRoof(root, 1.65, 1.65, 0.52, roofMat, cache, 0, 1.28, 0)
-      // Second tier keep
-      addBox(root, 0.86, 0.56, 0.86, creamMat, cache, 0, 1.44, 0)
-      addBox(root, 1.0, 0.12, 1.0, goldMat, cache, 0, 1.73, 0)
-      makePitchedRoof(root, 1.05, 1.05, 0.56, roofMat, cache, 0, 2.04, 0)
-      parts.flag = addFlagPole(root, cache, style, 0, 2.28, 0, 0.92)
+      // Central upper keep + pitched roof + golden crown/spire + flag
+      addBox(root, 0.84, 0.56, 0.84, creamMat, cache, 0, 1.34, 0)
+      addBox(root, 0.94, 0.1, 0.94, goldMat, cache, 0, 1.64, 0)
+      makePitchedRoof(root, 0.98, 0.98, 0.54, roofMat, cache, 0, 1.95, 0)
+      addPrim(root, 'octahedron', [0.12, 0], goldMat, cache, 0, 2.28, 0)
+      parts.flag = addFlagPole(root, cache, { ...style, usePixelFlags: true }, 0, 2.3, 0, 0.72)
       break
     }
 
     case 'cannon': {
-      addBox(root, 0.92, 0.18, 0.92, stoneMat, cache, 0, 0.09, 0)
-      addBox(root, 0.7, 0.22, 0.7, cache.getMaterial(8, '', { hex: '#64748b' }), cache, 0, 0.28, 0)
+      addBox(root, 0.94, 0.14, 0.94, stoneMat, cache, 0, 0.07, 0)
       const turret = new THREE.Group()
-      turret.position.y = 0.42
-      addPrim(turret, 'sphere', [0.28, 10, 8], ironMat, cache, 0, 0.04, 0)
-      const barrel = addPrim(turret, 'cylinder', [0.14, 0.18, 0.68, 10], ironMat, cache, 0.3, 0.12, 0)
+      turret.position.y = 0.16
+      // Chunky wooden carriage
+      addBox(turret, 0.56, 0.18, 0.52, darkWoodMat, cache, -0.05, 0.12, 0)
+      addBox(turret, 0.44, 0.22, 0.1, woodMat, cache, 0, 0.24, -0.22)
+      addBox(turret, 0.44, 0.22, 0.1, woodMat, cache, 0, 0.24, 0.22)
+      for (const sz of [-0.29, 0.29]) {
+        for (const sx of [-0.2, 0.18]) {
+          const wheel = addPrim(turret, 'cylinder', [0.15, 0.15, 0.08, 10], darkWoodMat, cache, sx, 0.14, sz)
+          wheel.rotation.x = Math.PI / 2
+          const hub = addPrim(turret, 'cylinder', [0.06, 0.06, 0.09, 8], goldMat, cache, sx, 0.14, sz)
+          hub.rotation.x = Math.PI / 2
+        }
+      }
+      // Recoiling barrel assembly with brass muzzle ring
+      const barrelGroup = new THREE.Group()
+      barrelGroup.position.set(0, 0.3, 0)
+      const barrel = addPrim(barrelGroup, 'cylinder', [0.13, 0.18, 0.64, 12], ironMat, cache, 0.22, 0, 0)
       barrel.rotation.z = -Math.PI / 2
-      const muzzle = addPrim(turret, 'cylinder', [0.19, 0.19, 0.12, 10], cache.getMaterial(5, '', { hex: '#1e293b' }), cache, 0.62, 0.12, 0)
-      muzzle.rotation.z = -Math.PI / 2
+      const breech = addPrim(barrelGroup, 'sphere', [0.19, 10, 8], ironMat, cache, -0.08, 0, 0)
+      const ring = addPrim(barrelGroup, 'cylinder', [0.165, 0.165, 0.09, 12], goldMat, cache, 0.5, 0, 0)
+      ring.rotation.z = -Math.PI / 2
+      turret.add(barrelGroup)
       root.add(turret)
       parts.turret = turret
-      parts.barrel = barrel
+      parts.barrelGroup = barrelGroup
+      parts.muzzleLocal = new THREE.Vector3(0.6, 0.46, 0)
       break
     }
 
     case 'archer_tower': {
-      addBox(root, 0.88, 0.18, 0.88, stoneMat, cache, 0, 0.09, 0)
-      // 4 timber/stone legs
+      addBox(root, 0.9, 0.18, 0.9, stoneMat, cache, 0, 0.09, 0)
       for (const sx of [-0.28, 0.28]) {
         for (const sz of [-0.28, 0.28]) {
-          addBox(root, 0.14, 1.25, 0.14, woodMat, cache, sx, 0.76, sz)
+          addBox(root, 0.14, 1.2, 0.14, woodMat, cache, sx, 0.74, sz)
         }
       }
-      addBox(root, 0.78, 0.12, 0.78, darkWoodMat, cache, 0, 1.4, 0)
-      // Crenellated top
+      // Cross braces
+      const brace1 = addBox(root, 0.66, 0.07, 0.07, darkWoodMat, cache, 0, 0.72, 0.28)
+      brace1.rotation.z = 0.65
+      const brace2 = addBox(root, 0.66, 0.07, 0.07, darkWoodMat, cache, 0, 0.72, -0.28)
+      brace2.rotation.z = -0.65
+      addBox(root, 0.8, 0.12, 0.8, darkWoodMat, cache, 0, 1.36, 0)
       const crenMat = cache.getMaterial(8, style?.towerTexture || '')
-      for (const [cx, cz] of [[-0.32, -0.32], [0.32, -0.32], [-0.32, 0.32], [0.32, 0.32], [0, -0.34], [0, 0.34], [-0.34, 0], [0.34, 0]]) {
-        addBox(root, 0.16, 0.22, 0.16, crenMat, cache, cx, 1.55, cz)
+      for (const [cx, cz] of [[-0.33, -0.33], [0.33, -0.33], [-0.33, 0.33], [0.33, 0.33], [0, -0.35], [0, 0.35], [-0.35, 0], [0.35, 0]]) {
+        addBox(root, 0.16, 0.22, 0.16, crenMat, cache, cx, 1.52, cz)
       }
-      // Perched blocky owl
+      // Perched blocky Owl Archer with ear tufts & tiny bow
       const owl = new THREE.Group()
-      owl.position.set(0, 1.62, 0)
+      owl.position.set(0, 1.44, 0)
       const owlBody = cache.getMaterial(12, '', { hex: '#8d6e63' })
-      addBox(owl, 0.34, 0.36, 0.3, owlBody, cache, 0, 0.18, 0)
-      addBox(owl, 0.4, 0.3, 0.34, owlBody, cache, 0, 0.46, 0)
-      for (const sx of [-0.1, 0.1]) {
-        addBox(owl, 0.13, 0.13, 0.05, whiteMat, cache, sx, 0.49, 0.18)
-        addBox(owl, 0.06, 0.07, 0.04, cache.getMaterial(5, ''), cache, sx, 0.49, 0.21)
+      const owlDark = cache.getMaterial(12, '', { hex: '#5d4037' })
+      addBox(owl, 0.32, 0.32, 0.28, owlBody, cache, 0, 0.18, 0)
+      addBox(owl, 0.38, 0.28, 0.32, owlBody, cache, 0, 0.44, 0)
+      for (const sx of [-0.14, 0.14]) {
+        addBox(owl, 0.09, 0.12, 0.09, owlDark, cache, sx, 0.62, 0)
       }
-      const beak = addPrim(owl, 'cone', [0.06, 0.1, 4], cache.getMaterial(9, ''), cache, 0, 0.41, 0.2)
+      addBox(owl, 0.3, 0.16, 0.05, creamMat, cache, 0, 0.45, 0.17)
+      for (const sx of [-0.09, 0.09]) {
+        addBox(owl, 0.12, 0.12, 0.05, whiteMat, cache, sx, 0.47, 0.18)
+        addBox(owl, 0.055, 0.065, 0.04, cache.getMaterial(5, ''), cache, sx, 0.47, 0.21)
+      }
+      const beak = addPrim(owl, 'cone', [0.055, 0.09, 4], cache.getMaterial(9, ''), cache, 0, 0.39, 0.2)
       beak.rotation.x = Math.PI / 2
-      const wingL = addBox(owl, 0.08, 0.26, 0.24, cache.getMaterial(12, '', { hex: '#6d4c41' }), cache, -0.2, 0.2, 0)
-      const wingR = addBox(owl, 0.08, 0.26, 0.24, cache.getMaterial(12, '', { hex: '#6d4c41' }), cache, 0.2, 0.2, 0)
+      const wingL = addBox(owl, 0.07, 0.24, 0.22, owlDark, cache, -0.19, 0.18, 0)
+      const wingR = addBox(owl, 0.07, 0.24, 0.22, owlDark, cache, 0.19, 0.18, 0)
+      const bow = addPrim(owl, 'torus', [0.14, 0.02, 5, 10, Math.PI], darkWoodMat, cache, 0.12, 0.2, 0.18)
+      bow.rotation.y = Math.PI / 2
       root.add(owl)
       parts.owl = owl
       parts.wingL = wingL
@@ -313,37 +376,49 @@ export function buildBuildingModel(type, cache, style = {}, neighborWalls = null
     }
 
     case 'wizard_tower': {
-      addBox(root, 0.9, 0.2, 0.9, stoneMat, cache, 0, 0.1, 0)
-      const spireMat = cache.getMaterial(10, style?.towerTexture || '', { hex: style?.towerTexture ? undefined : '#7c3aed' })
-      addPrim(root, 'cylinder', [0.24, 0.36, 1.45, 6], spireMat, cache, 0, 0.9, 0)
-      addPrim(root, 'cylinder', [0.34, 0.34, 0.12, 6], goldMat, cache, 0, 1.62, 0)
+      addBox(root, 0.92, 0.16, 0.92, stoneMat, cache, 0, 0.08, 0)
+      addBox(root, 0.72, 0.16, 0.72, cache.getMaterial(8, '', { hex: '#64748b' }), cache, 0, 0.22, 0)
+      const spireMat = cache.getMaterial(10, style?.towerTexture || '', { hex: style?.towerTexture ? undefined : '#6d28d9' })
+      addPrim(root, 'cylinder', [0.22, 0.34, 1.3, 6], spireMat, cache, 0, 0.92, 0)
+      addPrim(root, 'cylinder', [0.3, 0.3, 0.08, 6], goldMat, cache, 0, 1.18, 0)
+      addPrim(root, 'cylinder', [0.32, 0.32, 0.12, 6], goldMat, cache, 0, 1.6, 0)
       const crystal = addPrim(
-        root, 'octahedron', [0.28, 0],
-        cache.getMaterial(6, '', { hex: '#22d3ee', emissive: 0x06b6d4, emissiveIntensity: 0.85 }),
-        cache, 0, 1.98, 0
+        root, 'octahedron', [0.27, 0],
+        cache.getMaterial(6, '', { hex: '#22d3ee', emissive: 0x06b6d4, emissiveIntensity: 0.9 }),
+        cache, 0, 1.96, 0
       )
       crystal.scale.y = 1.35
       const halo = addPrim(
-        root, 'torus', [0.34, 0.035, 6, 18],
-        cache.getBasic(0x67e8f9, { opacity: 0.85 }),
-        cache, 0, 1.98, 0
+        root, 'torus', [0.36, 0.035, 6, 20],
+        cache.getBasic(0xc084fc, { opacity: 0.9 }),
+        cache, 0, 1.96, 0
       )
-      halo.rotation.x = Math.PI / 2
+      halo.rotation.x = Math.PI / 2.6
       parts.crystal = crystal
       parts.halo = halo
       break
     }
 
     case 'air_rocket': {
-      addBox(root, 0.9, 0.16, 0.9, cache.getMaterial(8, style?.towerTexture || 'metal_plate'), cache, 0, 0.08, 0)
-      addBox(root, 0.5, 0.42, 0.5, cache.getMaterial(2, '', { hex: '#3b82f6' }), cache, 0, 0.36, 0)
+      addBox(root, 0.9, 0.14, 0.9, cache.getMaterial(8, style?.towerTexture || 'metal_plate'), cache, 0, 0.07, 0)
+      // Wooden launch crate
+      addBox(root, 0.68, 0.34, 0.62, woodMat, cache, 0, 0.3, 0)
+      addBox(root, 0.72, 0.08, 0.66, darkWoodMat, cache, 0, 0.46, 0)
       const rack = new THREE.Group()
-      rack.position.set(0, 0.58, 0)
-      for (const sx of [-0.17, 0.17]) {
-        const tube = addPrim(rack, 'cylinder', [0.12, 0.14, 0.52, 8], whiteMat, cache, sx, 0.18, 0)
-        tube.rotation.x = -0.35
-        const nose = addPrim(rack, 'cone', [0.12, 0.2, 8], cache.getMaterial(1, ''), cache, sx, 0.47, -0.1)
-        nose.rotation.x = -0.35
+      rack.position.set(0, 0.48, 0)
+      for (const sx of [-0.21, 0, 0.21]) {
+        const rocket = new THREE.Group()
+        rocket.position.set(sx, 0.22, 0)
+        rocket.rotation.x = -0.32
+        addPrim(rocket, 'cylinder', [0.075, 0.075, 0.44, 8], whiteMat, cache, 0, 0.1, 0)
+        addPrim(rocket, 'cylinder', [0.08, 0.08, 0.1, 8], cache.getMaterial(1, ''), cache, 0, 0.12, 0)
+        addPrim(rocket, 'cone', [0.085, 0.18, 8], cache.getMaterial(1, ''), cache, 0, 0.41, 0)
+        for (let f = 0; f < 3; f++) {
+          const fin = addBox(rocket, 0.03, 0.14, 0.12, goldMat, cache, 0, -0.08, 0.09)
+          fin.rotation.y = (f / 3) * Math.PI * 2
+          fin.position.set(Math.sin((f / 3) * Math.PI * 2) * 0.09, -0.08, Math.cos((f / 3) * Math.PI * 2) * 0.09)
+        }
+        rack.add(rocket)
       }
       root.add(rack)
       parts.rack = rack
@@ -351,31 +426,50 @@ export function buildBuildingModel(type, cache, style = {}, neighborWalls = null
     }
 
     case 'gold_mine': {
-      addBox(root, 0.92, 0.14, 0.92, cache.getMaterial(12, '', { hex: '#a16207' }), cache, 0, 0.07, 0)
-      addBox(root, 0.62, 0.44, 0.56, darkWoodMat, cache, 0, 0.34, -0.1)
-      addBox(root, 0.74, 0.12, 0.68, roofMat, cache, 0, 0.6, -0.1)
-      // Gold ore pile out front
-      const oreMat = cache.getMaterial(4, 'gold_block')
-      addBox(root, 0.34, 0.24, 0.3, oreMat, cache, -0.18, 0.24, 0.26)
-      addBox(root, 0.26, 0.32, 0.24, oreMat, cache, 0.16, 0.28, 0.24)
-      addBox(root, 0.2, 0.18, 0.2, oreMat, cache, 0.02, 0.2, 0.38)
-      // Minecart wheels
-      for (const sx of [-0.34, 0.34]) {
-        const wheel = addPrim(root, 'cylinder', [0.12, 0.12, 0.08, 8], ironMat, cache, sx, 0.14, -0.1)
-        wheel.rotation.z = Math.PI / 2
+      // Rocky mine mound + dark tunnel mouth
+      addBox(root, 0.94, 0.12, 0.94, cache.getMaterial(12, '', { hex: '#a16207' }), cache, 0, 0.06, 0)
+      addBox(root, 0.8, 0.52, 0.62, cache.getMaterial(8, 'cobble'), cache, 0, 0.36, -0.14)
+      addBox(root, 0.42, 0.36, 0.08, cache.getMaterial(5, '', { hex: '#1c1917' }), cache, 0, 0.28, 0.18)
+      addBox(root, 0.08, 0.4, 0.1, darkWoodMat, cache, -0.24, 0.3, 0.2)
+      addBox(root, 0.08, 0.4, 0.1, darkWoodMat, cache, 0.24, 0.3, 0.2)
+      addBox(root, 0.58, 0.09, 0.12, woodMat, cache, 0, 0.5, 0.2)
+      // Tiny rail track + sleepers out front
+      for (const sz of [0.22, 0.34, 0.46]) {
+        addBox(root, 0.4, 0.03, 0.06, darkWoodMat, cache, 0, 0.14, sz)
       }
+      for (const sx of [-0.13, 0.13]) {
+        addBox(root, 0.04, 0.04, 0.42, ironMat, cache, sx, 0.17, 0.34)
+      }
+      // Minecart brimming with gleaming gold nuggets
+      addBox(root, 0.4, 0.2, 0.26, ironMat, cache, 0, 0.28, 0.34)
+      for (const sx of [-0.16, 0.16]) {
+        for (const sz of [0.25, 0.43]) {
+          const w = addPrim(root, 'cylinder', [0.06, 0.06, 0.05, 8], cache.getMaterial(5, ''), cache, sx, 0.19, sz)
+          w.rotation.z = Math.PI / 2
+        }
+      }
+      const oreMat = cache.getMaterial(4, 'gold_block')
+      addBox(root, 0.16, 0.12, 0.14, oreMat, cache, -0.08, 0.42, 0.32)
+      addBox(root, 0.14, 0.14, 0.12, oreMat, cache, 0.08, 0.43, 0.36)
+      addPrim(root, 'octahedron', [0.07, 0], goldMat, cache, 0, 0.5, 0.32)
       break
     }
 
     case 'star_vault': {
       addBox(root, 0.92, 0.16, 0.92, stoneMat, cache, 0, 0.08, 0)
-      addBox(root, 0.74, 0.62, 0.7, cache.getMaterial(4, '', { hex: '#eab308' }), cache, 0, 0.46, 0)
-      const dome = addPrim(root, 'sphere', [0.4, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2], goldMat, cache, 0, 0.77, 0)
-      dome.scale.set(1, 0.75, 1)
-      // Star emblem on front (+Z)
-      const star = addPrim(root, 'octahedron', [0.2, 0], whiteMat, cache, 0, 0.48, 0.37)
-      star.scale.set(1, 1, 0.3)
-      addBox(root, 0.22, 0.3, 0.06, darkWoodMat, cache, 0, 0.26, 0.36)
+      addBox(root, 0.78, 0.56, 0.7, cache.getMaterial(8, '', { hex: '#64748b' }), cache, 0, 0.42, -0.04)
+      for (const sx of [-0.34, 0.34]) {
+        addBox(root, 0.12, 0.6, 0.74, goldMat, cache, sx, 0.44, -0.04)
+      }
+      addBox(root, 0.86, 0.12, 0.78, goldMat, cache, 0, 0.74, -0.04)
+      // Glowing 3D golden star crystal in front alcove
+      addBox(root, 0.46, 0.42, 0.08, cache.getMaterial(5, '', { hex: '#1e293b' }), cache, 0, 0.4, 0.32)
+      const star = addPrim(
+        root, 'star', [0.24, 0.09],
+        cache.getMaterial(4, '', { hex: '#fde047', emissive: 0xf59e0b, emissiveIntensity: 0.65 }),
+        cache, 0, 0.43, 0.37
+      )
+      parts.star = star
       break
     }
 
@@ -460,8 +554,8 @@ export function buildBuildingModel(type, cache, style = {}, neighborWalls = null
 
 export function getBuildingHeight(type) {
   switch (type) {
-    case 'town_hall': return 2.55
-    case 'archer_tower': return 2.15
+    case 'town_hall': return 3.05
+    case 'archer_tower': return 2.2
     case 'wizard_tower': return 2.35
     case 'cannon': return 0.95
     case 'air_rocket': return 1.15
@@ -491,124 +585,200 @@ export function buildTroopModel(kind, cache, troopColor = 4) {
   const parts = { body }
   const white = cache.getMaterial(14, '')
   const black = cache.getMaterial(5, '')
+  const goldMat = cache.getMaterial(4, '', { hex: '#facc15', emissive: 0xca8a04, emissiveIntensity: 0.2 })
 
   switch (kind) {
     case 'brawler': {
+      // Chick Knight: plump yellow chick, orange beak, red comb/plume, sword & shield
       const yellow = cache.getMaterial(4, '')
+      const yellowDark = cache.getMaterial(4, '', { hex: '#f59e0b' })
       const orange = cache.getMaterial(9, '')
-      addBox(body, 0.44, 0.4, 0.4, yellow, cache, 0, 0.42, 0)
-      addBox(body, 0.36, 0.32, 0.34, yellow, cache, 0, 0.74, 0.03)
-      const beak = addPrim(body, 'cone', [0.08, 0.14, 4], orange, cache, 0, 0.71, 0.24)
+      const red = cache.getMaterial(1, '')
+      addBox(body, 0.5, 0.42, 0.44, yellow, cache, 0, 0.44, 0)
+      addBox(body, 0.4, 0.34, 0.36, yellow, cache, 0, 0.78, 0.03)
+      const beak = addPrim(body, 'cone', [0.09, 0.16, 4], orange, cache, 0, 0.74, 0.25)
       beak.rotation.x = Math.PI / 2
-      addEyes(body, cache, 0.79, 0.19, 0.09, 0.055)
-      // Little head tuft
-      addBox(body, 0.08, 0.12, 0.08, yellow, cache, 0, 0.95, 0)
-      const wingL = addBox(body, 0.08, 0.22, 0.26, cache.getMaterial(4, '', { hex: '#f59e0b' }), cache, -0.25, 0.44, -0.02)
-      const wingR = addBox(body, 0.08, 0.22, 0.26, cache.getMaterial(4, '', { hex: '#f59e0b' }), cache, 0.25, 0.44, -0.02)
-      const legL = addBox(body, 0.08, 0.2, 0.08, orange, cache, -0.12, 0.12, 0)
-      const legR = addBox(body, 0.08, 0.2, 0.08, orange, cache, 0.12, 0.12, 0)
-      Object.assign(parts, { wingL, wingR, legL, legR })
+      addEyes(body, cache, 0.82, 0.2, 0.1, 0.06)
+      // Red comb / plume
+      addBox(body, 0.08, 0.14, 0.1, red, cache, 0, 0.99, 0.08)
+      addBox(body, 0.08, 0.17, 0.1, red, cache, 0, 1.01, -0.03)
+      addBox(body, 0.08, 0.12, 0.1, red, cache, 0, 0.98, -0.14)
+      const legL = addBox(body, 0.09, 0.18, 0.1, orange, cache, -0.13, 0.1, 0)
+      const legR = addBox(body, 0.09, 0.18, 0.1, orange, cache, 0.13, 0.1, 0)
+      // Left wing holds round shield with gold star
+      const shieldArm = new THREE.Group()
+      shieldArm.position.set(-0.27, 0.46, 0.06)
+      addBox(shieldArm, 0.08, 0.22, 0.24, yellowDark, cache, 0, 0, 0)
+      const sh = addPrim(shieldArm, 'cylinder', [0.19, 0.19, 0.05, 10], cache.getMaterial(2, ''), cache, -0.05, 0.02, 0.08)
+      sh.rotation.x = Math.PI / 2
+      const shStar = addPrim(shieldArm, 'star', [0.09, 0.03], goldMat, cache, -0.05, 0.02, 0.12)
+      body.add(shieldArm)
+      // Right wing holds tiny silver sword
+      const swordArm = new THREE.Group()
+      swordArm.position.set(0.27, 0.48, 0.08)
+      addBox(swordArm, 0.08, 0.2, 0.22, yellowDark, cache, 0, -0.04, 0)
+      addBox(swordArm, 0.05, 0.05, 0.12, cache.getMaterial(12, '', { hex: '#78350f' }), cache, 0.02, 0.02, 0.14)
+      addBox(swordArm, 0.14, 0.04, 0.04, goldMat, cache, 0.02, 0.02, 0.2)
+      addBox(swordArm, 0.05, 0.36, 0.03, cache.getMaterial(8, '', { hex: '#e2e8f0' }), cache, 0.02, 0.22, 0.2)
+      body.add(swordArm)
+      Object.assign(parts, { legL, legR, shieldArm, swordArm })
       break
     }
 
     case 'archer': {
-      const hoodMat = cache.getMaterial(3, '', { hex: '#22c55e' })
-      const owlMat = cache.getMaterial(12, '', { hex: '#a1887f' })
-      addBox(body, 0.38, 0.42, 0.34, owlMat, cache, 0, 0.42, 0)
-      addBox(body, 0.44, 0.36, 0.38, hoodMat, cache, 0, 0.75, 0)
-      addBox(body, 0.34, 0.24, 0.06, white, cache, 0, 0.73, 0.2)
-      addEyes(body, cache, 0.75, 0.24, 0.09, 0.055)
-      const beak = addPrim(body, 'cone', [0.06, 0.1, 4], cache.getMaterial(9, ''), cache, 0, 0.65, 0.25)
+      // Archer Owl: brown/cream blocky owl, ear tufts, big eyes, curved bow
+      const hoodMat = cache.getMaterial(3, '', { hex: '#16a34a' })
+      const owlMat = cache.getMaterial(12, '', { hex: '#8d6e63' })
+      const owlDark = cache.getMaterial(12, '', { hex: '#5d4037' })
+      const cream = cache.getMaterial(14, '', { hex: '#fef3c7' })
+      addBox(body, 0.4, 0.42, 0.34, owlMat, cache, 0, 0.42, 0)
+      addBox(body, 0.26, 0.3, 0.06, cream, cache, 0, 0.4, 0.17)
+      addBox(body, 0.44, 0.34, 0.38, hoodMat, cache, 0, 0.76, 0)
+      for (const sx of [-0.16, 0.16]) {
+        addBox(body, 0.1, 0.13, 0.1, owlDark, cache, sx, 0.97, -0.02)
+      }
+      addBox(body, 0.34, 0.2, 0.06, cream, cache, 0, 0.75, 0.2)
+      addEyes(body, cache, 0.77, 0.24, 0.09, 0.06)
+      const beak = addPrim(body, 'cone', [0.06, 0.1, 4], cache.getMaterial(9, ''), cache, 0, 0.67, 0.25)
       beak.rotation.x = Math.PI / 2
-      const wingL = addBox(body, 0.08, 0.3, 0.26, owlMat, cache, -0.23, 0.44, 0)
-      const wingR = addBox(body, 0.08, 0.3, 0.26, owlMat, cache, 0.23, 0.44, 0)
-      // Little bow in front
-      const bow = addPrim(body, 'torus', [0.18, 0.025, 5, 10, Math.PI], cache.getMaterial(12, '', { hex: '#5d4037' }), cache, 0.12, 0.45, 0.24)
+      const wingL = addBox(body, 0.08, 0.3, 0.26, owlDark, cache, -0.23, 0.44, 0)
+      const wingR = addBox(body, 0.08, 0.3, 0.26, owlDark, cache, 0.23, 0.44, 0)
+      const bow = addPrim(body, 'torus', [0.2, 0.028, 5, 12, Math.PI], owlDark, cache, 0.14, 0.46, 0.26)
       bow.rotation.y = Math.PI / 2
-      const legL = addBox(body, 0.09, 0.2, 0.09, cache.getMaterial(9, ''), cache, -0.1, 0.1, 0)
-      const legR = addBox(body, 0.09, 0.2, 0.09, cache.getMaterial(9, ''), cache, 0.1, 0.1, 0)
+      addBox(body, 0.015, 0.38, 0.015, white, cache, 0.14, 0.46, 0.26)
+      const legL = addBox(body, 0.09, 0.18, 0.09, cache.getMaterial(9, ''), cache, -0.1, 0.09, 0)
+      const legR = addBox(body, 0.09, 0.18, 0.09, cache.getMaterial(9, ''), cache, 0.1, 0.09, 0)
       Object.assign(parts, { wingL, wingR, legL, legR, bow })
       break
     }
 
     case 'giant': {
-      const armor = cache.getMaterial(2, '', { hex: '#3b82f6' })
+      // Shield Giant: broad-shouldered stout armored golem, golden star shield in front
+      const armor = cache.getMaterial(2, '', { hex: '#2563eb' })
+      const armorDark = cache.getMaterial(2, '', { hex: '#1e40af' })
       const skin = cache.getMaterial(12, '', { hex: '#d7a67a' })
       const helmet = cache.getMaterial(8, '', { hex: '#cbd5e1' })
-      addBox(body, 0.72, 0.66, 0.48, armor, cache, 0, 0.78, 0)
-      addBox(body, 0.48, 0.44, 0.44, skin, cache, 0, 1.32, 0.02)
-      addBox(body, 0.54, 0.18, 0.48, helmet, cache, 0, 1.56, 0.02)
-      addBox(body, 0.12, 0.2, 0.5, helmet, cache, 0, 1.68, 0.02)
-      addEyes(body, cache, 1.35, 0.24, 0.11, 0.055)
-      // Giant shield on left arm
+      addBox(body, 0.86, 0.58, 0.52, armor, cache, 0, 0.72, 0)
+      addBox(body, 0.9, 0.12, 0.56, goldMat, cache, 0, 0.48, 0)
+      // Broad shoulder pauldrons
+      addBox(body, 0.28, 0.26, 0.54, armorDark, cache, -0.46, 0.94, 0)
+      addBox(body, 0.28, 0.26, 0.54, armorDark, cache, 0.46, 0.94, 0)
+      // Head + friendly helmet
+      addBox(body, 0.46, 0.38, 0.42, skin, cache, 0, 1.2, 0.04)
+      addBox(body, 0.52, 0.16, 0.46, helmet, cache, 0, 1.42, 0.04)
+      addBox(body, 0.1, 0.18, 0.48, cache.getMaterial(1, ''), cache, 0, 1.55, 0.02)
+      addEyes(body, cache, 1.22, 0.25, 0.1, 0.05)
+      // Heavy fists
+      const armR = new THREE.Group()
+      armR.position.set(0.48, 0.82, 0.04)
+      addBox(armR, 0.2, 0.4, 0.22, armor, cache, 0, -0.16, 0)
+      addBox(armR, 0.24, 0.22, 0.24, skin, cache, 0, -0.44, 0.02)
+      body.add(armR)
+      const armL = new THREE.Group()
+      armL.position.set(-0.48, 0.82, 0.06)
+      addBox(armL, 0.2, 0.36, 0.22, armor, cache, 0, -0.14, 0)
+      // Prominent golden star shield held in front
       const shieldGroup = new THREE.Group()
-      shieldGroup.position.set(-0.46, 0.82, 0.12)
-      const shield = addPrim(shieldGroup, 'cylinder', [0.36, 0.36, 0.08, 10], cache.getMaterial(12, '', { hex: '#b45309' }), cache)
-      shield.rotation.x = Math.PI / 2
-      const boss = addPrim(shieldGroup, 'sphere', [0.12, 8, 6], cache.getMaterial(4, ''), cache, 0, 0, 0.07)
-      body.add(shieldGroup)
-      const armR = addBox(body, 0.2, 0.52, 0.22, skin, cache, 0.46, 0.82, 0)
-      const legL = addBox(body, 0.24, 0.42, 0.26, cache.getMaterial(5, '', { hex: '#334155' }), cache, -0.2, 0.22, 0)
-      const legR = addBox(body, 0.24, 0.42, 0.26, cache.getMaterial(5, '', { hex: '#334155' }), cache, 0.2, 0.22, 0)
-      Object.assign(parts, { shieldGroup, armR, legL, legR })
+      shieldGroup.position.set(-0.08, -0.28, 0.3)
+      addBox(shieldGroup, 0.56, 0.62, 0.08, goldMat, cache, 0, 0, 0)
+      addBox(shieldGroup, 0.44, 0.5, 0.09, cache.getMaterial(2, '', { hex: '#3b82f6' }), cache, 0, 0, 0.01)
+      addPrim(shieldGroup, 'star', [0.18, 0.05], goldMat, cache, 0, 0, 0.08)
+      armL.add(shieldGroup)
+      body.add(armL)
+      const legL = addBox(body, 0.28, 0.4, 0.3, cache.getMaterial(5, '', { hex: '#334155' }), cache, -0.22, 0.2, 0)
+      const legR = addBox(body, 0.28, 0.4, 0.3, cache.getMaterial(5, '', { hex: '#334155' }), cache, 0.22, 0.2, 0)
+      Object.assign(parts, { armL, armR, shieldGroup, legL, legR })
       break
     }
 
     case 'wallbreaker': {
+      // Wall Breaker Bot: chunky bot holding glowing mega-bomb overhead with sparking fuse
       const metal = cache.getMaterial(8, '', { hex: '#94a3b8' })
+      const darkMetal = cache.getMaterial(5, '', { hex: '#334155' })
       const glow = cache.getMaterial(6, '', { hex: '#22d3ee', emissive: 0x06b6d4, emissiveIntensity: 0.9 })
-      addBox(body, 0.4, 0.38, 0.36, metal, cache, 0, 0.42, 0)
-      addBox(body, 0.42, 0.28, 0.38, metal, cache, 0, 0.72, 0)
-      addBox(body, 0.1, 0.07, 0.04, glow, cache, -0.1, 0.74, 0.2)
-      addBox(body, 0.1, 0.07, 0.04, glow, cache, 0.1, 0.74, 0.2)
-      // Bomb barrel on back
-      const barrel = addPrim(body, 'cylinder', [0.16, 0.16, 0.32, 8], cache.getMaterial(5, '', { hex: '#1e293b' }), cache, 0, 0.5, -0.26)
-      barrel.rotation.x = Math.PI / 2
-      // Wind-up key
-      const key = new THREE.Group()
-      key.position.set(0, 0.76, -0.22)
-      addBox(key, 0.04, 0.18, 0.04, cache.getMaterial(4, ''), cache, 0, 0.08, 0)
-      addBox(key, 0.24, 0.12, 0.04, cache.getMaterial(4, ''), cache, 0, 0.2, 0)
-      body.add(key)
-      const legL = addBox(body, 0.1, 0.22, 0.12, cache.getMaterial(5, ''), cache, -0.12, 0.12, 0)
-      const legR = addBox(body, 0.1, 0.22, 0.12, cache.getMaterial(5, ''), cache, 0.12, 0.12, 0)
-      Object.assign(parts, { key, legL, legR })
+      addBox(body, 0.46, 0.34, 0.38, metal, cache, 0, 0.36, 0)
+      addBox(body, 0.44, 0.26, 0.4, metal, cache, 0, 0.62, 0)
+      addBox(body, 0.11, 0.07, 0.04, glow, cache, -0.1, 0.64, 0.21)
+      addBox(body, 0.11, 0.07, 0.04, glow, cache, 0.1, 0.64, 0.21)
+      // Arms raised overhead
+      addBox(body, 0.09, 0.3, 0.1, darkMetal, cache, -0.26, 0.68, 0.04).rotation.z = -0.35
+      addBox(body, 0.09, 0.3, 0.1, darkMetal, cache, 0.26, 0.68, 0.04).rotation.z = 0.35
+      // Glowing red/orange mega-bomb overhead
+      const bombGroup = new THREE.Group()
+      bombGroup.position.set(0, 0.94, 0.04)
+      addPrim(bombGroup, 'sphere', [0.25, 12, 10], cache.getMaterial(1, '', { hex: '#dc2626', emissive: 0xea580c, emissiveIntensity: 0.35 }), cache)
+      addPrim(bombGroup, 'torus', [0.24, 0.035, 6, 14], cache.getBasic(0xfb923c), cache).rotation.x = Math.PI / 2
+      addPrim(bombGroup, 'cylinder', [0.06, 0.08, 0.08, 8], darkMetal, cache, 0, 0.25, 0)
+      const spark = addPrim(bombGroup, 'octahedron', [0.09, 0], cache.getBasic(0xfde047), cache, 0.04, 0.34, 0)
+      body.add(bombGroup)
+      const wheelL = addPrim(body, 'cylinder', [0.12, 0.12, 0.09, 10], darkMetal, cache, -0.18, 0.12, 0)
+      wheelL.rotation.z = Math.PI / 2
+      const wheelR = addPrim(body, 'cylinder', [0.12, 0.12, 0.09, 10], darkMetal, cache, 0.18, 0.12, 0)
+      wheelR.rotation.z = Math.PI / 2
+      Object.assign(parts, { bombGroup, spark, wheelL, wheelR })
       break
     }
 
     case 'dragon': {
+      // Sky Dragon: emerald-green winged dragon with outstretched flapping wings & horns
       const scaleMat = cache.getMaterial(3, '', { hex: '#16a34a' })
+      const scaleDark = cache.getMaterial(3, '', { hex: '#15803d' })
       const bellyMat = cache.getMaterial(4, '', { hex: '#fde047' })
-      const wingMat = cache.getMaterial(10, '', { hex: '#a855f7' })
-      addBox(body, 0.56, 0.44, 0.78, scaleMat, cache, 0, 0.42, -0.05)
-      addBox(body, 0.4, 0.2, 0.6, bellyMat, cache, 0, 0.24, 0)
-      addBox(body, 0.46, 0.4, 0.46, scaleMat, cache, 0, 0.72, 0.42)
-      addBox(body, 0.34, 0.22, 0.3, scaleMat, cache, 0, 0.64, 0.72)
-      addEyes(body, cache, 0.8, 0.64, 0.13, 0.055)
-      for (const sx of [-0.14, 0.14]) {
-        const horn = addPrim(body, 'cone', [0.06, 0.2, 4], white, cache, sx, 0.98, 0.34)
-        horn.rotation.x = -0.4
+      const wingMembrane = cache.getMaterial(9, '', { hex: '#fb923c' })
+      addBox(body, 0.54, 0.4, 0.76, scaleMat, cache, 0, 0.4, -0.04)
+      addBox(body, 0.38, 0.18, 0.58, bellyMat, cache, 0, 0.24, 0.02)
+      addBox(body, 0.44, 0.36, 0.44, scaleMat, cache, 0, 0.68, 0.42)
+      addBox(body, 0.32, 0.2, 0.3, scaleMat, cache, 0, 0.6, 0.7)
+      for (const sx of [-0.1, 0.1]) {
+        addBox(body, 0.04, 0.04, 0.04, black, cache, sx, 0.65, 0.85)
       }
-      const wingL = addBox(body, 0.72, 0.06, 0.5, wingMat, cache, -0.58, 0.6, -0.08)
-      const wingR = addBox(body, 0.72, 0.06, 0.5, wingMat, cache, 0.58, 0.6, -0.08)
-      const tail = addBox(body, 0.18, 0.18, 0.55, scaleMat, cache, 0, 0.42, -0.68)
+      addEyes(body, cache, 0.76, 0.63, 0.12, 0.055)
+      for (const sx of [-0.14, 0.14]) {
+        const horn = addPrim(body, 'cone', [0.06, 0.22, 4], white, cache, sx, 0.92, 0.32)
+        horn.rotation.x = -0.45
+      }
+      for (let s = 0; s < 3; s++) {
+        addPrim(body, 'cone', [0.05, 0.12, 4], bellyMat, cache, 0, 0.64, 0.1 - s * 0.2)
+      }
+      const wingL = new THREE.Group()
+      wingL.position.set(-0.26, 0.54, -0.06)
+      addBox(wingL, 0.78, 0.06, 0.5, wingMembrane, cache, -0.38, 0, 0)
+      addBox(wingL, 0.8, 0.07, 0.08, scaleDark, cache, -0.38, 0.03, -0.22)
+      body.add(wingL)
+      const wingR = new THREE.Group()
+      wingR.position.set(0.26, 0.54, -0.06)
+      addBox(wingR, 0.78, 0.06, 0.5, wingMembrane, cache, 0.38, 0, 0)
+      addBox(wingR, 0.8, 0.07, 0.08, scaleDark, cache, 0.38, 0.03, -0.22)
+      body.add(wingR)
+      const tail = new THREE.Group()
+      tail.position.set(0, 0.4, -0.42)
+      addBox(tail, 0.18, 0.18, 0.44, scaleMat, cache, 0, 0, -0.2)
+      addBox(tail, 0.12, 0.12, 0.3, scaleDark, cache, 0, 0.03, -0.52)
+      addPrim(tail, 'cone', [0.08, 0.18, 4], bellyMat, cache, 0, 0.04, -0.72).rotation.x = -Math.PI / 2
+      body.add(tail)
       Object.assign(parts, { wingL, wingR, tail })
       break
     }
 
     case 'healer': {
+      // Healer Fairy: pastel-pink/gold floating fairy with halo, wand & fluttering wings
       const dress = cache.getMaterial(11, '', { hex: '#f472b6' })
       const skin = cache.getMaterial(14, '', { hex: '#fde68a' })
-      addBox(body, 0.3, 0.36, 0.26, dress, cache, 0, 0.34, 0)
+      const hair = cache.getMaterial(4, '', { hex: '#fbbf24' })
+      addBox(body, 0.34, 0.38, 0.28, dress, cache, 0, 0.34, 0)
+      addBox(body, 0.38, 0.08, 0.32, goldMat, cache, 0, 0.16, 0)
       addBox(body, 0.32, 0.3, 0.3, skin, cache, 0, 0.64, 0)
-      addBox(body, 0.36, 0.12, 0.34, cache.getMaterial(4, ''), cache, 0, 0.8, 0)
+      addBox(body, 0.36, 0.12, 0.34, hair, cache, 0, 0.8, -0.02)
       addEyes(body, cache, 0.66, 0.16, 0.07, 0.045)
-      const wand = addBox(body, 0.04, 0.34, 0.04, cache.getMaterial(4, ''), cache, 0.22, 0.42, 0.12)
-      const star = addPrim(body, 'octahedron', [0.09, 0], cache.getMaterial(4, '', { hex: '#fde047', emissive: 0xfacc15, emissiveIntensity: 0.8 }), cache, 0.22, 0.62, 0.12)
-      const wingMat = cache.getBasic(0xa5f3fc, { opacity: 0.72, side: THREE.DoubleSide })
-      const wingL = addBox(body, 0.06, 0.36, 0.26, wingMat, cache, -0.2, 0.5, -0.12)
-      const wingR = addBox(body, 0.06, 0.36, 0.26, wingMat, cache, 0.2, 0.5, -0.12)
-      Object.assign(parts, { wingL, wingR, star, wand })
+      // Golden halo
+      const halo = addPrim(body, 'torus', [0.14, 0.025, 6, 16], cache.getBasic(0xfde047), cache, 0, 0.98, 0)
+      halo.rotation.x = Math.PI / 2
+      const wand = addBox(body, 0.04, 0.34, 0.04, goldMat, cache, 0.22, 0.44, 0.12)
+      const star = addPrim(body, 'star', [0.1, 0.04], cache.getMaterial(4, '', { hex: '#fde047', emissive: 0xfacc15, emissiveIntensity: 0.85 }), cache, 0.22, 0.64, 0.12)
+      const wingMat = cache.getBasic(0xfbcfe8, { opacity: 0.7, side: THREE.DoubleSide })
+      const wingL = addBox(body, 0.06, 0.38, 0.28, wingMat, cache, -0.2, 0.5, -0.14)
+      const wingR = addBox(body, 0.06, 0.38, 0.28, wingMat, cache, 0.2, 0.5, -0.14)
+      Object.assign(parts, { wingL, wingR, star, wand, halo })
       break
     }
 
@@ -625,22 +795,26 @@ export function buildProjectileMesh(kind, cache) {
   switch (kind) {
     case 'shell':
       addPrim(g, 'sphere', [0.13, 8, 6], cache.getBasic(0x1e293b), cache)
+      addPrim(g, 'sphere', [0.2, 8, 6], cache.getBasic(0xf97316, { opacity: 0.35, blending: THREE.AdditiveBlending }), cache)
       break
     case 'arrow':
-      addBox(g, 0.36, 0.035, 0.035, cache.getBasic(0x92400e), cache)
-      addPrim(g, 'cone', [0.06, 0.12, 4], cache.getBasic(0xe2e8f0), cache, 0.22, 0, 0).rotation.z = -Math.PI / 2
+      addBox(g, 0.38, 0.035, 0.035, cache.getBasic(0xfde047), cache)
+      addPrim(g, 'cone', [0.07, 0.14, 4], cache.getBasic(0xffffff), cache, 0.24, 0, 0).rotation.z = -Math.PI / 2
+      addBox(g, 0.5, 0.07, 0.07, cache.getBasic(0xfacc15, { opacity: 0.28, blending: THREE.AdditiveBlending }), cache)
       break
     case 'rocket':
       addBox(g, 0.28, 0.09, 0.09, cache.getBasic(0xf8fafc), cache)
       addPrim(g, 'cone', [0.07, 0.14, 6], cache.getBasic(0xef4444), cache, 0.2, 0, 0).rotation.z = -Math.PI / 2
-      addPrim(g, 'cone', [0.06, 0.16, 6], cache.getBasic(0xfacc15), cache, -0.2, 0, 0).rotation.x = Math.PI / 2
+      addPrim(g, 'cone', [0.07, 0.2, 6], cache.getBasic(0xfacc15, { opacity: 0.9, blending: THREE.AdditiveBlending }), cache, -0.22, 0, 0).rotation.z = Math.PI / 2
       break
     case 'bolt':
       addPrim(g, 'octahedron', [0.16, 0], cache.getBasic(0xc084fc), cache)
+      addPrim(g, 'sphere', [0.26, 8, 6], cache.getBasic(0x22d3ee, { opacity: 0.32, blending: THREE.AdditiveBlending }), cache)
       break
     case 'fire':
       addPrim(g, 'sphere', [0.15, 8, 6], cache.getBasic(0xff7a00), cache)
       addPrim(g, 'sphere', [0.08, 6, 4], cache.getBasic(0xfef08a), cache)
+      addPrim(g, 'sphere', [0.28, 8, 6], cache.getBasic(0xff4500, { opacity: 0.35, blending: THREE.AdditiveBlending }), cache)
       break
     default:
       addPrim(g, 'sphere', [0.1, 6, 4], cache.getBasic(0xffffff), cache)
@@ -776,6 +950,9 @@ export class EditClashWorld3D {
     this.projectileMeshes = new Map()
     this.healZoneMeshes = new Map()
     this.lightningBolts = []
+    this.shockwaves = []
+    this._celestialDisposable = []
+    this.starfield = null
     this.rubbleMeshes = []
     this.ghostGroup = null
     this.spellCursor = null
@@ -960,7 +1137,7 @@ export class EditClashWorld3D {
     const cfg = THEME_BY_ID[clampTheme(themeId)]
     this.themeId = cfg.id
     this.scene.background = new THREE.Color(cfg.sky)
-    this.scene.fog = new THREE.Fog(cfg.fog, cfg.id === 'space' ? 36 : 44, cfg.id === 'space' ? 95 : 110)
+    this.scene.fog = new THREE.Fog(cfg.fog, cfg.id === 'space' ? 48 : 56, cfg.id === 'space' ? 125 : 140)
     this.lawnMat.color.setHex(cfg.lawn)
     this.borderGrassMat.color.setHex(cfg.borderGrass)
     this.dirtMat.color.setHex(cfg.dirt)
@@ -981,57 +1158,236 @@ export class EditClashWorld3D {
   }
 
   _rebuildScenery(cfg) {
-    this.sceneryGroup.clear()
+    const g = this.sceneryGroup
+    g.clear()
     this.rimGroup.clear()
-    const stoneMat = this.cache.getMaterial(8, cfg.id === 'space' ? 'space_hull' : 'cobble')
-    for (const [rx, rz] of [[-8.3, -8.3], [8.3, -8.3], [-8.3, 8.3], [8.3, 8.3]]) {
-      addBox(this.rimGroup, 0.55, 0.45, 0.55, stoneMat, this.cache, rx, 0.12, rz)
+    for (const d of this._celestialDisposable || []) {
+      d.geo?.dispose?.()
+      d.mat?.dispose?.()
+    }
+    this._celestialDisposable = []
+    this.starfield = null
+    this.cloudGroup.visible = cfg.id !== 'space'
+
+    const cache = this.cache
+    const stoneMat = cache.getMaterial(8, cfg.id === 'space' ? 'space_hull' : 'cobble')
+    for (const [rx, rz] of [[-8.35, -8.35], [8.35, -8.35], [-8.35, 8.35], [8.35, 8.35]]) {
+      addBox(this.rimGroup, 0.55, 0.42, 0.55, stoneMat, cache, rx, 0.12, rz)
     }
 
-    const propPositions = [
-      [-10.4, -6.2], [10.3, -5.4], [-10.2, 5.8], [10.5, 6.4],
-      [-5.8, -10.5], [5.4, -10.2], [-6.2, 10.4], [6.4, 10.3],
-    ]
-    propPositions.forEach(([px, pz], idx) => {
-      const g = new THREE.Group()
-      if (cfg.id === 'candy') {
-        const stick = this.cache.getMaterial(14, '')
-        const candyTop = this.cache.getMaterial(idx % 2 === 0 ? 11 : 7, '', { hex: idx % 2 === 0 ? '#f472b6' : '#e91e63' })
-        addPrim(g, 'cylinder', [0.09, 0.09, 1.3, 8], stick, this.cache, 0, 0.65, 0)
-        const swirl = addPrim(g, 'torus', [0.36, 0.14, 8, 16], candyTop, this.cache, 0, 1.5, 0)
-        swirl.rotation.y = idx * 0.7
-        addBox(g, 0.5, 0.5, 0.5, this.cache.getMaterial(4, '', { hex: '#fef08a' }), this.cache, 0.7, 0.25, 0.4)
-      } else if (cfg.id === 'dino') {
-        addBox(g, 0.22, 0.9, 0.22, this.cache.getMaterial(12, 'oak_log'), this.cache, 0, 0.45, 0)
-        for (let f = 0; f < 4; f++) {
-          const frond = addBox(g, 0.85, 0.08, 0.24, this.cache.getMaterial(3, '', { hex: '#15803d' }), this.cache, 0, 0.95, 0)
-          frond.rotation.y = (f / 4) * Math.PI * 2
-          frond.rotation.z = 0.3
-        }
-        if (idx % 3 === 0) {
-          const egg = addPrim(g, 'sphere', [0.32, 8, 6], this.cache.getMaterial(14, ''), this.cache, 0.7, 0.3, 0.3)
-          egg.scale.y = 1.3
-        }
-      } else if (cfg.id === 'space') {
-        const crystal = addPrim(
-          g, 'octahedron', [0.42, 0],
-          this.cache.getMaterial(idx % 2 === 0 ? 6 : 10, '', { hex: idx % 2 === 0 ? '#22d3ee' : '#c084fc', emissive: idx % 2 === 0 ? 0x06b6d4 : 0x9333ea, emissiveIntensity: 0.8 }),
-          this.cache, 0, 0.65, 0
-        )
-        crystal.scale.y = 1.6
-        addBox(g, 0.7, 0.2, 0.7, this.cache.getMaterial(8, 'metal_plate'), this.cache, 0, 0.1, 0)
-      } else {
-        const tree = buildBuildingModel('tree', this.cache, this.style)
-        tree.scale.setScalar(0.95 + (idx % 3) * 0.12)
-        g.add(tree)
-        if (idx % 2 === 0) {
-          addPrim(g, 'sphere', [0.22, 8, 6], this.cache.getMaterial(9, ''), this.cache, 0.7, 0.2, 0.3)
-        }
+    // Theme palette for the grounded landscape apron
+    const palettes = {
+      sunny: { top: 0x3ecf72, side: 0x8d6e63, low: 0x2fb865, water: 0x22d3ee, hill: 0x4ade80 },
+      candy: { top: 0xfbcfe8, side: 0xd6a667, low: 0xf9a8d4, water: 0xf472b6, hill: 0xfde68a },
+      dino: { top: 0x2f9e44, side: 0x854d0e, low: 0x258a3a, water: 0x14b8a6, hill: 0x43b548 },
+      space: { top: 0x475569, side: 0x1e293b, low: 0x334155, water: 0x22d3ee, hill: 0x64748b },
+    }
+    const pal = palettes[cfg.id] || palettes.sunny
+    const GROUND_Y = -0.55
+
+    // Continuous stepped terrain apron surrounding the 16x16 village plateau
+    addBox(g, 24.8, 0.62, 24.8, cache.getMaterial(3, '', { hex: `#${pal.top.toString(16).padStart(6, '0')}` }), cache, 0, GROUND_Y - 0.31, 0)
+    addBox(g, 29.0, 0.72, 29.0, cache.getMaterial(12, '', { hex: `#${pal.side.toString(16).padStart(6, '0')}` }), cache, 0, GROUND_Y - 0.98, 0)
+    addBox(g, 34.5, 0.8, 34.5, cache.getMaterial(8, '', { hex: `#${pal.low.toString(16).padStart(6, '0')}` }), cache, 0, GROUND_Y - 1.74, 0)
+
+    // Sparkling moat / river channel around the village cliff (village plateau rises above it)
+    const waterMat = cache.getMaterial(6, '', { hex: `#${pal.water.toString(16).padStart(6, '0')}`, emissive: pal.water, emissiveIntensity: cfg.id === 'space' ? 0.55 : 0.22 })
+    for (const [w, d, x, z] of [
+      [20.4, 2.0, 0, -9.35],
+      [20.4, 2.0, 0, 9.35],
+      [2.0, 16.7, -9.35, 0],
+      [2.0, 16.7, 9.35, 0],
+    ]) {
+      addBox(g, w, 0.14, d, waterMat, cache, x, -0.28, z)
+    }
+
+    if (cfg.id === 'space') {
+      // Sleek metallic starport deck skirt with glowing neon trim
+      const hullMat = cache.getMaterial(8, 'space_hull')
+      addBox(g, 19.6, 0.24, 19.6, hullMat, cache, 0, -0.12, 0)
+      const neon = cache.getBasic(0x22d3ee)
+      for (const [w, d, x, z] of [[19.8, 0.12, 0, -9.85], [19.8, 0.12, 0, 9.85], [0.12, 19.8, -9.85, 0], [0.12, 19.8, 9.85, 0]]) {
+        addBox(g, w, 0.08, d, neon, cache, x, 0.02, z)
       }
-      g.position.set(px, 0, pz)
-      g.rotation.y = idx * 0.8
-      this.sceneryGroup.add(g)
-    })
+      for (const [hx, hz] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) {
+        addPrim(g, 'ring', [0.9, 1.15, 24], cache.getBasic(0x818cf8, { opacity: 0.65, side: THREE.DoubleSide }), cache, hx, 0.02, hz).rotation.x = -Math.PI / 2
+      }
+      // Central starport landing star emblem on the front deck apron
+      addPrim(g, 'star', [0.85, 0.06], cache.getBasic(0x22d3ee, { opacity: 0.85 }), cache, 0, 0.01, 9.05).rotation.x = -Math.PI / 2
+    } else {
+      // 4 wooden/stone bridges crossing the moat to the meadow apron
+      const bridgeMat = cache.getMaterial(12, cfg.id === 'candy' ? 'birch_plank' : 'oak_plank')
+      for (const [bx, bz, rot] of [[0, -9.35, 0], [0, 9.35, 0], [-9.35, 0, Math.PI / 2], [9.35, 0, Math.PI / 2]]) {
+        const bridge = new THREE.Group()
+        addBox(bridge, 2.2, 0.16, 1.8, bridgeMat, cache, 0, -0.08, 0)
+        for (const sx of [-0.95, 0.95]) {
+          addBox(bridge, 0.12, 0.28, 1.9, stoneMat, cache, sx, 0.04, 0)
+        }
+        bridge.position.set(bx, 0, bz)
+        bridge.rotation.y = rot
+        g.add(bridge)
+      }
+    }
+
+    // Gentle stepped hills along the outer landscape (never blocking the village view)
+    const hillMat = cache.getMaterial(3, '', { hex: `#${pal.hill.toString(16).padStart(6, '0')}` })
+    const hills = [
+      [-12.2, -11.6, 2.6, 0.7], [11.8, -12.0, 3.0, 0.9],
+      [-12.4, 11.8, 2.8, 0.8], [12.0, 11.6, 2.4, 0.65],
+      [0, -13.4, 3.4, 0.55], [13.4, 1.5, 2.6, 0.5],
+    ]
+    for (const [hx, hz, hw, hh] of hills) {
+      addBox(g, hw, hh, hw, hillMat, cache, hx, GROUND_Y + hh / 2, hz)
+      addBox(g, hw * 0.62, hh * 0.6, hw * 0.62, hillMat, cache, hx, GROUND_Y + hh + (hh * 0.3), hz)
+    }
+
+    // Grounded prop helpers (every prop base sits at GROUND_Y or on its hill/islet)
+    const addOak = (px, pz, s = 1, baseY = GROUND_Y) => {
+      const t = buildBuildingModel('tree', cache, this.style)
+      t.scale.setScalar(s)
+      t.position.set(px, baseY, pz)
+      g.add(t)
+    }
+    const addFlower = (px, pz, hex) => {
+      addBox(g, 0.05, 0.22, 0.05, cache.getMaterial(3, '', { hex: '#15803d' }), cache, px, GROUND_Y + 0.11, pz)
+      addBox(g, 0.16, 0.1, 0.16, cache.getBasic(hex), cache, px, GROUND_Y + 0.25, pz)
+      addBox(g, 0.06, 0.11, 0.06, cache.getBasic(0xfef08a), cache, px, GROUND_Y + 0.28, pz)
+    }
+    const addRock = (px, pz, s = 1, mossy = false) => {
+      const r = addBox(g, 0.65 * s, 0.42 * s, 0.55 * s, stoneMat, cache, px, GROUND_Y + 0.21 * s, pz)
+      r.rotation.y = px * 0.7
+      if (mossy) addBox(g, 0.5 * s, 0.08 * s, 0.42 * s, cache.getMaterial(3, '', { hex: '#22c55e' }), cache, px, GROUND_Y + 0.44 * s, pz)
+    }
+    const addLollipop = (px, pz, hex) => {
+      addPrim(g, 'cylinder', [0.08, 0.08, 1.35, 8], cache.getMaterial(14, ''), cache, px, GROUND_Y + 0.675, pz)
+      const top = addPrim(g, 'torus', [0.36, 0.15, 8, 18], cache.getMaterial(11, '', { hex }), cache, px, GROUND_Y + 1.5, pz)
+      top.rotation.y = px * 0.4
+      addPrim(g, 'cylinder', [0.16, 0.16, 0.08, 10], cache.getMaterial(14, ''), cache, px, GROUND_Y + 1.5, pz).rotation.x = Math.PI / 2
+    }
+    const addGumdrop = (px, pz, hex, s = 1) => {
+      const gum = addPrim(g, 'sphere', [0.34 * s, 10, 8], cache.getMaterial(11, '', { hex }), cache, px, GROUND_Y + 0.24 * s, pz)
+      gum.scale.y = 0.78
+      addBox(g, 0.5 * s, 0.08 * s, 0.5 * s, cache.getMaterial(14, '', { hex: '#ffffff' }), cache, px, GROUND_Y + 0.04 * s, pz)
+    }
+    const addPalm = (px, pz, s = 1) => {
+      const trunk = cache.getMaterial(12, 'oak_log')
+      addBox(g, 0.22 * s, 0.8 * s, 0.22 * s, trunk, cache, px, GROUND_Y + 0.4 * s, pz)
+      addBox(g, 0.2 * s, 0.75 * s, 0.2 * s, trunk, cache, px + 0.1 * s, GROUND_Y + 1.12 * s, pz)
+      const crown = new THREE.Group()
+      crown.position.set(px + 0.12 * s, GROUND_Y + 1.5 * s, pz)
+      for (let f = 0; f < 5; f++) {
+        const frond = addBox(crown, 0.95 * s, 0.08 * s, 0.26 * s, cache.getMaterial(3, '', { hex: f % 2 ? '#15803d' : '#22c55e' }), cache, 0.4 * s, 0, 0)
+        frond.rotation.y = (f / 5) * Math.PI * 2
+        frond.rotation.z = 0.28
+      }
+      addPrim(crown, 'sphere', [0.12 * s, 6, 5], cache.getMaterial(12, '', { hex: '#713f12' }), cache, 0, -0.06 * s, 0)
+      g.add(crown)
+    }
+
+    if (cfg.id === 'sunny') {
+      const trees = [[-11.6, -6.4, 1.1], [11.4, -5.6, 1.2], [-11.2, 6.2, 1.05], [11.6, 6.6, 1.15], [-6.2, -11.6, 1.1], [6.4, -11.4, 0.95], [-6.4, 11.5, 1.15], [6.2, 11.6, 1.05], [-13.2, 1.5, 1.2], [13.0, -2.0, 1.15]]
+      for (const [tx, tz, s] of trees) addOak(tx, tz, s)
+      for (const [fx, fz, col] of [[-10.8, -3.2, 0xf472b6], [-11.4, 3.4, 0xfacc15], [10.9, 3.0, 0xffffff], [11.2, -2.8, 0xf472b6], [-3.4, 11.2, 0xfacc15], [3.4, -11.2, 0xffffff], [-3.0, -11.4, 0xf472b6], [3.2, 11.3, 0xfacc15]]) addFlower(fx, fz, col)
+      for (const [rx, rz, s] of [[-12.4, -3.8, 1], [12.2, 4.0, 1.1], [-4.2, 12.2, 0.9], [4.4, -12.2, 1]]) addRock(rx, rz, s, true)
+      // Wooden fences along the meadow edges
+      const fenceMat = cache.getMaterial(12, 'oak_plank')
+      for (const [fx, fz, rot] of [[-11.2, 0, Math.PI / 2], [11.2, 0.8, Math.PI / 2], [0, 11.2, 0]]) {
+        const fence = new THREE.Group()
+        for (const ox of [-0.9, 0, 0.9]) addBox(fence, 0.1, 0.55, 0.1, fenceMat, cache, ox, 0.275, 0)
+        addBox(fence, 1.95, 0.08, 0.08, fenceMat, cache, 0, 0.38, 0)
+        addBox(fence, 1.95, 0.08, 0.08, fenceMat, cache, 0, 0.16, 0)
+        fence.position.set(fx, GROUND_Y, fz)
+        fence.rotation.y = rot
+        g.add(fence)
+      }
+    } else if (cfg.id === 'candy') {
+      const pops = [[-11.5, -6.2, '#f472b6'], [11.4, -5.6, '#e91e63'], [-11.2, 6.2, '#a855f7'], [11.5, 6.4, '#f472b6'], [-6.2, -11.5, '#ec4899'], [6.2, -11.4, '#a855f7'], [-6.3, 11.4, '#f472b6'], [6.3, 11.5, '#e91e63']]
+      for (const [px, pz, col] of pops) addLollipop(px, pz, col)
+      for (const [gx2, gz2, col, s] of [[-11.2, -2.6, '#4ade80', 1.1], [11.0, 2.8, '#facc15', 1], [-2.8, 11.2, '#38bdf8', 1.1], [2.8, -11.2, '#f472b6', 1], [-12.2, 2.6, '#fb923c', 0.9], [12.2, -2.4, '#4ade80', 1]]) addGumdrop(gx2, gz2, col, s)
+      // Wafer cubes & candy canes planted in the frosting
+      for (const [wx, wz] of [[-12.2, 4.2], [12.2, -4.2], [-4.2, -12.2], [4.2, 12.2]]) {
+        const cane = new THREE.Group()
+        addPrim(cane, 'cylinder', [0.1, 0.1, 1.2, 8], cache.getMaterial(1, '', { hex: '#ef4444' }), cache, 0, 0.6, 0)
+        for (let b = 0; b < 4; b++) addPrim(cane, 'cylinder', [0.105, 0.105, 0.12, 8], cache.getMaterial(14, ''), cache, 0, 0.18 + b * 0.28, 0)
+        addPrim(cane, 'torus', [0.26, 0.1, 8, 12, Math.PI], cache.getMaterial(1, '', { hex: '#ef4444' }), cache, 0.26, 1.2, 0)
+        cane.position.set(wx, GROUND_Y, wz)
+        g.add(cane)
+      }
+    } else if (cfg.id === 'dino') {
+      const palms = [[-11.5, -6.2, 1.15], [11.4, -5.6, 1.25], [-11.2, 6.2, 1.1], [11.5, 6.4, 1.2], [-6.2, -11.5, 1.15], [6.2, -11.4, 1.05], [-6.3, 11.4, 1.2], [6.3, 11.5, 1.1]]
+      for (const [px, pz, s] of palms) addPalm(px, pz, s)
+      for (const [rx, rz, s] of [[-11.4, -2.4, 1.2], [11.2, 2.6, 1.3], [-2.6, 11.4, 1.1], [2.6, -11.4, 1.2], [-12.4, 3.8, 0.9], [12.4, -3.8, 1]]) addRock(rx, rz, s, true)
+      // Mossy dino stone arch / totem
+      const arch = new THREE.Group()
+      addBox(arch, 0.42, 1.5, 0.42, stoneMat, cache, -0.75, 0.75, 0)
+      addBox(arch, 0.42, 1.5, 0.42, stoneMat, cache, 0.75, 0.75, 0)
+      addBox(arch, 1.95, 0.38, 0.46, stoneMat, cache, 0, 1.62, 0)
+      addBox(arch, 1.6, 0.1, 0.4, cache.getMaterial(3, '', { hex: '#22c55e' }), cache, 0, 1.85, 0)
+      arch.position.set(11.4, GROUND_Y, -0.5)
+      arch.rotation.y = Math.PI / 2
+      g.add(arch)
+      for (const [ex, ez] of [[-11.4, 2.6], [3.2, 11.4]]) {
+        const egg = addPrim(g, 'sphere', [0.28, 8, 6], cache.getMaterial(14, ''), cache, ex, GROUND_Y + 0.32, ez)
+        egg.scale.y = 1.3
+      }
+    } else if (cfg.id === 'space') {
+      // Dedicated grounded voxel asteroid islets beneath every outer crystal/dish prop
+      const islets = [[-11.8, -6.2], [11.8, -5.6], [-11.6, 6.2], [11.8, 6.4], [-6.2, -11.8], [6.2, -11.8], [-6.4, 11.8], [6.4, 11.8], [-12.0, 0], [12.0, 0]]
+      islets.forEach(([ix, iz], idx) => {
+        const rockMat = cache.getMaterial(8, '', { hex: '#64748b' })
+        addBox(g, 2.2, 0.55, 2.2, rockMat, cache, ix, GROUND_Y + 0.275, iz)
+        addBox(g, 1.6, 0.22, 1.6, cache.getMaterial(8, 'metal_plate'), cache, ix, GROUND_Y + 0.66, iz)
+        const topY = GROUND_Y + 0.77
+        if (idx % 3 === 0) {
+          // Radar dish
+          addPrim(g, 'cylinder', [0.1, 0.14, 0.7, 8], cache.getMaterial(8, '', { hex: '#cbd5e1' }), cache, ix, topY + 0.35, iz)
+          const dish = addPrim(g, 'sphere', [0.48, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2], cache.getMaterial(14, ''), cache, ix, topY + 0.72, iz)
+          dish.rotation.x = -0.7
+          dish.rotation.z = idx
+        } else {
+          const col = idx % 2 === 0 ? 0x22d3ee : 0xc084fc
+          const crys = addPrim(g, 'octahedron', [0.36, 0], cache.getMaterial(idx % 2 === 0 ? 6 : 10, '', { hex: `#${col.toString(16).padStart(6, '0')}`, emissive: col, emissiveIntensity: 0.85 }), cache, ix, topY + 0.52, iz)
+          crys.scale.y = 1.55
+          addPrim(g, 'octahedron', [0.18, 0], cache.getBasic(0x67e8f9), cache, ix + 0.42, topY + 0.24, iz + 0.25).scale.y = 1.4
+        }
+      })
+      // Cosmic backdrop: starfield + ringed planet + moon (explicitly disposed on theme switch)
+      const starCount = 550
+      const starPos = new Float32Array(starCount * 3)
+      for (let i = 0; i < starCount; i++) {
+        const ang = (i / starCount) * Math.PI * 2 * 7.3
+        const rad = 38 + (i % 40)
+        starPos[i * 3] = Math.cos(ang) * rad
+        starPos[i * 3 + 1] = 6 + ((i * 37) % 60)
+        starPos[i * 3 + 2] = Math.sin(ang) * rad
+      }
+      const starGeo = new THREE.BufferGeometry()
+      starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3))
+      const starMat = new THREE.PointsMaterial({ color: 0xe0e7ff, size: 0.55, sizeAttenuation: true })
+      const stars = new THREE.Points(starGeo, starMat)
+      g.add(stars)
+      this.starfield = stars
+      this._celestialDisposable.push({ geo: starGeo, mat: starMat })
+
+      const planetGeo = new THREE.SphereGeometry(3.6, 20, 14)
+      const planetMat = new THREE.MeshLambertMaterial({ color: 0x818cf8, emissive: 0x4338ca, emissiveIntensity: 0.45 })
+      const planet = new THREE.Mesh(planetGeo, planetMat)
+      planet.position.set(-22, 3.5, -32)
+      g.add(planet)
+      const ringGeo = new THREE.TorusGeometry(5.8, 0.36, 8, 40)
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xfcd34d, transparent: true, opacity: 0.85 })
+      const ring = new THREE.Mesh(ringGeo, ringMat)
+      ring.position.copy(planet.position)
+      ring.rotation.x = Math.PI / 2.3
+      ring.rotation.y = 0.35
+      g.add(ring)
+      const moonGeo = new THREE.SphereGeometry(1.8, 14, 10)
+      const moonMat = new THREE.MeshLambertMaterial({ color: 0xf472b6, emissive: 0x9d174d, emissiveIntensity: 0.35 })
+      const moon = new THREE.Mesh(moonGeo, moonMat)
+      moon.position.set(22, 5.5, -30)
+      g.add(moon)
+      this._celestialDisposable.push({ geo: planetGeo, mat: planetMat }, { geo: ringGeo, mat: ringMat }, { geo: moonGeo, mat: moonMat })
+    }
   }
 
   setStyle(next = {}) {
@@ -1111,13 +1467,13 @@ export class EditClashWorld3D {
     hpBar.position.y = getBuildingHeight(b.type) + 0.32
     holder.add(hpBar)
 
-    if (def.category !== 'decor') {
-      const shadow = makeBlobShadow(this.cache, def.w > 1 ? 1.15 : 0.55)
-      shadow.position.y = -0.07
-      holder.add(shadow)
-    }
+    // Soft contact shadow disc under every building so nothing floats
+    const shadowRadius = def.w > 1 ? 1.25 : b.type === 'wall' ? 0.48 : 0.58
+    const shadow = makeBlobShadow(this.cache, shadowRadius, def.category === 'trap' ? 0.16 : 0.27)
+    shadow.position.y = -0.076
+    holder.add(shadow)
 
-    holder.userData = { buildingId: b.id, kind: b.type, model, hitbox, hpBar, recoil: 0 }
+    holder.userData = { buildingId: b.id, kind: b.type, model, hitbox, hpBar, shadow, recoil: 0 }
     this.buildingGroup.add(holder)
     this.buildingMeshes.set(b.id, holder)
     return holder
@@ -1258,13 +1614,19 @@ export class EditClashWorld3D {
     for (const mesh of this.healZoneMeshes.values()) this.spellGroup.remove(mesh)
     this.healZoneMeshes.clear()
 
-    // Lightning bolts
+    // Lightning bolts & shockwaves
     for (const bolt of this.lightningBolts) {
       this.spellGroup.remove(bolt.group)
       for (const g of bolt.geos || []) g.dispose()
       for (const m of bolt.mats || []) m.dispose()
     }
     this.lightningBolts = []
+    for (const sw of this.shockwaves || []) {
+      this.spellGroup.remove(sw.mesh)
+      sw.geo.dispose()
+      sw.mat.dispose()
+    }
+    this.shockwaves = []
 
     // Rubble
     this.rubbleGroup.clear()
@@ -1304,7 +1666,7 @@ export class EditClashWorld3D {
     const root = buildTroopModel(t.kind, this.cache, this.style.troopColor)
     root.scale.setScalar(1.22)
     root.position.set(t.x, 0.09, t.z)
-    const shadow = makeBlobShadow(this.cache, def.radius * 1.9)
+    const shadow = makeBlobShadow(this.cache, def.radius * 2.0, 0.32)
     shadow.position.set(t.x, 0.105, t.z)
     const hpBar = makeHpBar(this.cache, def.flying || t.kind === 'giant' ? 0.85 : 0.68)
     hpBar.position.y = def.height + 0.42
@@ -1334,10 +1696,12 @@ export class EditClashWorld3D {
       if (b.destroyed) {
         if (holder.visible) {
           holder.visible = false
+          if (holder.userData.shadow) holder.userData.shadow.visible = false
           if (def.category !== 'trap') this._spawnRubble(b)
         }
         continue
       }
+      if (holder.userData.shadow) holder.userData.shadow.visible = true
 
       // Trap reveal
       if (def.category === 'trap' && b.revealed && !holder.userData.model.visible) {
@@ -1353,10 +1717,16 @@ export class EditClashWorld3D {
         parts.spark.scale.setScalar(0.85 + Math.sin(elapsed * 12) * 0.2)
       }
 
-      // Defense aiming & idle animations
+      // Defense aiming, recoil & idle animations
       if (b.type === 'cannon' && parts.turret) {
         const localTarget = b.aimAngle - holder.rotation.y
         parts.turret.rotation.y += (localTarget - parts.turret.rotation.y) * Math.min(1, dt * 10)
+        if (holder.userData.recoil > 0) {
+          holder.userData.recoil = Math.max(0, holder.userData.recoil - dt * 4.5)
+          if (parts.barrelGroup) parts.barrelGroup.position.x = -holder.userData.recoil * 0.18
+        } else if (parts.barrelGroup) {
+          parts.barrelGroup.position.x = 0
+        }
       }
       if (b.type === 'air_rocket' && parts.rack) {
         parts.rack.rotation.y = b.aimAngle + Math.PI / 2
@@ -1369,9 +1739,14 @@ export class EditClashWorld3D {
       }
       if (b.type === 'wizard_tower' && parts.crystal) {
         parts.crystal.rotation.y += dt * (b.targetId ? 5.5 : 1.8)
-        parts.halo.rotation.z += dt * 2.2
-        const pulse = b.cooldown < 8 ? 1.25 : 1.0 + Math.sin(elapsed * 4) * 0.08
+        parts.halo.rotation.z += dt * 2.4
+        const firing = b.cooldown > def.attackTicks - 6
+        const pulse = firing ? 1.35 : 1.0 + Math.sin(elapsed * 4) * 0.08
         parts.crystal.scale.set(pulse, pulse * 1.35, pulse)
+        parts.halo.scale.setScalar(firing ? 1.35 : 1.0)
+      }
+      if (b.type === 'star_vault' && parts.star) {
+        parts.star.rotation.y += dt * 1.8
       }
       if (parts.flag) {
         parts.flag.rotation.y = Math.sin(elapsed * 2.4 + b.gx) * 0.22
@@ -1435,10 +1810,10 @@ export class EditClashWorld3D {
       if (t.kind === 'brawler') {
         if (parts.legL) parts.legL.rotation.x = moving ? Math.sin(wp) * 0.7 : 0
         if (parts.legR) parts.legR.rotation.x = moving ? -Math.sin(wp) * 0.7 : 0
-        if (parts.wingL) parts.wingL.rotation.z = Math.sin(elapsed * 14) * 0.25
-        if (parts.wingR) parts.wingR.rotation.z = -Math.sin(elapsed * 14) * 0.25
-        parts.body.position.y = moving ? Math.abs(Math.sin(wp)) * 0.05 : 0
-        parts.body.rotation.x = t.attackAnim > 0 ? -0.45 : 0
+        if (parts.swordArm) parts.swordArm.rotation.x = t.attackAnim > 0 ? -1.35 : moving ? Math.sin(wp) * 0.25 : 0
+        if (parts.shieldArm) parts.shieldArm.rotation.x = t.attackAnim > 0 ? -0.45 : 0
+        parts.body.position.y = moving ? Math.abs(Math.sin(wp)) * 0.09 : 0
+        parts.body.rotation.x = t.attackAnim > 0 ? -0.22 : 0
       } else if (t.kind === 'archer') {
         if (parts.legL) parts.legL.rotation.x = moving ? Math.sin(wp) * 0.55 : 0
         if (parts.legR) parts.legR.rotation.x = moving ? -Math.sin(wp) * 0.55 : 0
@@ -1448,24 +1823,31 @@ export class EditClashWorld3D {
       } else if (t.kind === 'giant') {
         if (parts.legL) parts.legL.rotation.x = moving ? Math.sin(wp * 0.7) * 0.45 : 0
         if (parts.legR) parts.legR.rotation.x = moving ? -Math.sin(wp * 0.7) * 0.45 : 0
-        if (parts.armR) parts.armR.rotation.x = t.attackAnim > 0 ? -1.2 : Math.sin(wp * 0.7) * 0.3
-        if (parts.shieldGroup) parts.shieldGroup.rotation.x = t.attackAnim > 0 ? -0.6 : 0
+        if (parts.armR) parts.armR.rotation.x = t.attackAnim > 0 ? -1.45 : Math.sin(wp * 0.7) * 0.35
+        if (parts.armL) parts.armL.rotation.x = t.attackAnim > 0 ? -0.55 : 0
+        if (parts.shieldGroup) parts.shieldGroup.rotation.x = t.attackAnim > 0 ? -0.35 : 0
         parts.body.position.y = moving ? Math.abs(Math.sin(wp * 0.7)) * 0.06 : 0
       } else if (t.kind === 'wallbreaker') {
-        if (parts.key) parts.key.rotation.z += dt * (moving ? 16 : 3)
-        if (parts.legL) parts.legL.rotation.x = moving ? Math.sin(wp * 1.4) * 0.8 : 0
-        if (parts.legR) parts.legR.rotation.x = moving ? -Math.sin(wp * 1.4) * 0.8 : 0
+        if (parts.spark) {
+          parts.spark.rotation.y += dt * 12
+          parts.spark.scale.setScalar(0.8 + Math.sin(elapsed * 18) * 0.3)
+        }
+        if (parts.bombGroup) parts.bombGroup.position.y = 0.94 + Math.sin(elapsed * 7) * 0.03
+        if (parts.wheelL) parts.wheelL.rotation.x += dt * (moving ? 14 : 0)
+        if (parts.wheelR) parts.wheelR.rotation.x += dt * (moving ? 14 : 0)
+        parts.body.position.y = moving ? Math.abs(Math.sin(wp * 1.2)) * 0.04 : 0
       } else if (t.kind === 'dragon') {
-        const flap = Math.sin(elapsed * 8 + wp) * 0.45
+        const flap = Math.sin(elapsed * 8 + wp) * 0.48
         if (parts.wingL) parts.wingL.rotation.z = flap
         if (parts.wingR) parts.wingR.rotation.z = -flap
-        if (parts.tail) parts.tail.rotation.y = Math.sin(elapsed * 4) * 0.3
+        if (parts.tail) parts.tail.rotation.y = Math.sin(elapsed * 4) * 0.32
       } else if (t.kind === 'healer') {
         const flap = Math.sin(elapsed * 22) * 0.55
         if (parts.wingL) parts.wingL.rotation.z = flap
         if (parts.wingR) parts.wingR.rotation.z = -flap
         if (parts.star) parts.star.rotation.y += dt * 6
-        if (t.attackAnim > 0) this.spawnHealSparkle(t.x, y + 0.2, t.z)
+        if (parts.halo) parts.halo.rotation.z += dt * 2.2
+        if (t.attackAnim > 0) this.spawnHealSparkle(t.x, y + 0.25, t.z)
       }
 
       updateHpBar(entry.hpBar, t.hp, t.maxHp, this.camera)
@@ -1507,6 +1889,11 @@ export class EditClashWorld3D {
         mesh.rotation.x += dt * 8
         mesh.rotation.y += dt * 6
       }
+      // Glowing projectile trails
+      if (p.kind === 'fire' || p.kind === 'bolt' || p.kind === 'rocket' || p.kind === 'shell') {
+        const trailCol = p.kind === 'fire' ? 0xff7a00 : p.kind === 'bolt' ? 0xc084fc : p.kind === 'rocket' ? 0xfacc15 : 0x94a3b8
+        this.spawnTrailParticle(p.x, p.y, p.z, trailCol, p.kind === 'shell')
+      }
     }
     for (const [id, mesh] of this.projectileMeshes) {
       if (!sim.projectiles.some((p) => p.id === id)) {
@@ -1521,29 +1908,36 @@ export class EditClashWorld3D {
       if (!mesh) {
         mesh = new THREE.Group()
         const ring = new THREE.Mesh(
-          this.cache.getPrimitive('ring', 0.86, 1.0, 36),
-          this.cache.getBasic(0x4ade80, { opacity: 0.9, side: THREE.DoubleSide })
+          this.cache.getPrimitive('ring', 0.88, 1.0, 40),
+          this.cache.getBasic(0x4ade80, { opacity: 0.92, side: THREE.DoubleSide })
         )
         ring.rotation.x = -Math.PI / 2
         ring.position.y = 0.13
+        const goldRing = new THREE.Mesh(
+          this.cache.getPrimitive('ring', 0.72, 0.78, 36),
+          this.cache.getBasic(0xfacc15, { opacity: 0.8, side: THREE.DoubleSide })
+        )
+        goldRing.rotation.x = -Math.PI / 2
+        goldRing.position.y = 0.14
         const disc = new THREE.Mesh(
-          this.cache.getPrimitive('ring', 0, 0.86, 36),
-          this.cache.getBasic(0x86efac, { opacity: 0.28, side: THREE.DoubleSide })
+          this.cache.getPrimitive('ring', 0, 0.88, 40),
+          this.cache.getBasic(0x86efac, { opacity: 0.26, side: THREE.DoubleSide })
         )
         disc.rotation.x = -Math.PI / 2
         disc.position.y = 0.12
-        mesh.add(ring, disc)
+        mesh.add(ring, goldRing, disc)
         mesh.scale.setScalar(hz.radius)
         this.spellGroup.add(mesh)
         this.healZoneMeshes.set(hz.id, mesh)
       }
       const pulse = 1 + Math.sin(elapsed * 6) * 0.05
       mesh.scale.setScalar(hz.radius * pulse)
-      mesh.rotation.y += dt * 0.8
-      if (this.rngChance(0.12)) {
+      mesh.children[0].rotation.z += dt * 0.9
+      mesh.children[1].rotation.z -= dt * 1.3
+      if (this.rngChance(0.22)) {
         const ang = Math.random() * Math.PI * 2
-        const rr = Math.random() * hz.radius * 0.8
-        this.spawnParticle(hz.x + Math.cos(ang) * rr, 0.2, hz.z + Math.sin(ang) * rr, 0x4ade80, 0.7, 0.8, 0.5)
+        const rr = Math.random() * hz.radius * 0.85
+        this.spawnParticle(hz.x + Math.cos(ang) * rr, 0.18, hz.z + Math.sin(ang) * rr, Math.random() < 0.5 ? 0x4ade80 : 0xfde047, 0.8, 0.7, -0.9, 0.8)
       }
     }
     for (const [id, mesh] of this.healZoneMeshes) {
@@ -1616,7 +2010,36 @@ export class EditClashWorld3D {
   }
 
   spawnHealSparkle(x, y, z) {
-    this.spawnParticle(x + (Math.random() - 0.5) * 0.5, y, z + (Math.random() - 0.5) * 0.5, 0x4ade80, 0.6, 0.5, -1.2, 0.75)
+    const col = Math.random() < 0.5 ? 0xf472b6 : 0xfde047
+    this.spawnParticle(x + (Math.random() - 0.5) * 0.5, y, z + (Math.random() - 0.5) * 0.5, col, 0.7, 0.5, -1.4, 0.8)
+  }
+
+  spawnTrailParticle(x, y, z, color, smoky = false) {
+    const p = this.particles[this.particleCursor]
+    this.particleCursor = (this.particleCursor + 1) % this.particles.length
+    p.life = smoky ? 0.45 : 0.28
+    p.maxLife = p.life
+    p.vx = (Math.random() - 0.5) * 0.3
+    p.vy = smoky ? 0.7 : (Math.random() - 0.5) * 0.2
+    p.vz = (Math.random() - 0.5) * 0.3
+    p.gravity = smoky ? -0.4 : 0
+    p.spin = 4
+    p.baseScale = smoky ? 1.4 : 0.65
+    p.mat.color.setHex(color)
+    p.mat.opacity = smoky ? 0.65 : 0.9
+    p.mesh.position.set(x, y, z)
+    p.mesh.scale.setScalar(p.baseScale)
+    p.mesh.visible = true
+  }
+
+  _spawnShockwave(x, z, color = 0xfde047, maxRadius = 2.2) {
+    const geo = new THREE.RingGeometry(0.82, 1.0, 40)
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+    const mesh = new THREE.Mesh(geo, mat)
+    mesh.rotation.x = -Math.PI / 2
+    mesh.position.set(x, 0.14, z)
+    this.spellGroup.add(mesh)
+    this.shockwaves.push({ mesh, geo, mat, life: 0.5, maxLife: 0.5, maxRadius })
   }
 
   spawnPopup(x, y, z, text, color = '#ffffff') {
@@ -1664,15 +2087,22 @@ export class EditClashWorld3D {
     const line = new THREE.Line(geo, mat)
     const group = new THREE.Group()
     group.add(line)
+    // Bright volumetric core segments so the bolt reads boldly from the isometric camera
+    const coreGeo = new THREE.CylinderGeometry(0.055, 0.09, 9.2, 6)
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending })
+    const core = new THREE.Mesh(coreGeo, coreMat)
+    core.position.set(x, 4.75, z)
+    group.add(core)
     const glowGeo = new THREE.BufferGeometry().setFromPoints(pts)
-    const glowMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
+    const glowMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95 })
     const inner = new THREE.Line(glowGeo, glowMat)
     inner.scale.setScalar(0.98)
     group.add(inner)
     this.spellGroup.add(group)
-    this.lightningBolts.push({ group, geos: [geo, glowGeo], mats: [mat, glowMat], life: 0.32, maxLife: 0.32 })
-    this.spawnBurst(x, 0.35, z, [0xfef08a, 0xffffff, 0x38bdf8], 18, 3.6)
-    this.shake = Math.max(this.shake, 0.22)
+    this.lightningBolts.push({ group, geos: [geo, glowGeo, coreGeo], mats: [mat, glowMat, coreMat], life: 0.38, maxLife: 0.38 })
+    this._spawnShockwave(x, z, 0xfde047, 2.1)
+    this.spawnBurst(x, 0.35, z, [0xfef08a, 0xffffff, 0x38bdf8], 22, 3.8)
+    this.shake = Math.max(this.shake, 0.26)
   }
 
   handleSimEvents(events) {
@@ -1681,6 +2111,20 @@ export class EditClashWorld3D {
       switch (ev.type) {
         case 'deploy':
           this.spawnBurst(ev.x, 0.25, ev.z, [0xffffff, 0xfde047, 0x86efac], 10, 2.0)
+          break
+        case 'defense_fire':
+          if (ev.kind === 'cannon') {
+            const holder = this.buildingMeshes.get(ev.buildingId)
+            if (holder) {
+              holder.userData.recoil = 1
+              const ang = holder.userData.model.userData.parts?.turret?.rotation.y ?? 0
+              const mx = ev.x + Math.cos(ang) * 0.72
+              const mz = ev.z - Math.sin(ang) * 0.72
+              this.spawnBurst(mx, 0.58, mz, [0xcbd5e1, 0xf8fafc, 0xf97316], 7, 1.2, 1.3)
+            }
+          } else if (ev.kind === 'wizard_tower') {
+            this.spawnBurst(ev.x, 2.0, ev.z, [0xc084fc, 0x22d3ee], 8, 1.6, 0.9)
+          }
           break
         case 'projectile_hit':
           if (ev.kind === 'shell') {
@@ -1789,6 +2233,22 @@ export class EditClashWorld3D {
       } else {
         const op = bolt.life / bolt.maxLife
         for (const m of bolt.mats) m.opacity = op
+      }
+    }
+
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i]
+      sw.life -= dt
+      if (sw.life <= 0) {
+        this.spellGroup.remove(sw.mesh)
+        sw.geo.dispose()
+        sw.mat.dispose()
+        this.shockwaves.splice(i, 1)
+      } else {
+        const prog = 1 - sw.life / sw.maxLife
+        const r = 0.2 + prog * sw.maxRadius
+        sw.mesh.scale.setScalar(r)
+        sw.mat.opacity = (1 - prog) * 0.9
       }
     }
   }
@@ -2008,6 +2468,7 @@ export class EditClashWorld3D {
       visibleProjectiles: Array.from(this.projectileMeshes.values()).filter((m) => m.visible).length,
       healZones: this.healZoneMeshes.size,
       lightningBolts: this.lightningBolts.length,
+      shockwaves: (this.shockwaves || []).length,
       rubble: this.rubbleMeshes.length,
       activeParticles: this.particles.filter((p) => p.life > 0).length,
       activePopups: this.popups.filter((p) => p.life > 0).length,
@@ -2036,6 +2497,12 @@ export class EditClashWorld3D {
     this.clearBattleObjects()
     this.clearBuildings()
     this.hideGhost()
+    for (const d of this._celestialDisposable || []) {
+      d.geo?.dispose?.()
+      d.mat?.dispose?.()
+    }
+    this._celestialDisposable = []
+    this.starfield = null
 
     for (const p of this.particles) p.mat.dispose()
     this.particleGeo.dispose()

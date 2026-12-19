@@ -397,8 +397,8 @@ export function clampTheme(id) {
   return THEME_IDS.has(id) ? id : 'sunny'
 }
 
-export const CASTLE_COLORS = [1, 2, 3, 4, 7, 9, 10, 11, 14]
-export const TROOP_COLORS = [1, 2, 3, 4, 6, 9, 10, 11, 13]
+export const CASTLE_COLORS = [1, 2, 3, 4, 9, 10, 11, 14]
+export const TROOP_COLORS = [1, 2, 3, 4, 6, 9, 10, 11]
 
 export function isDeploymentCell(gx, gz) {
   return (

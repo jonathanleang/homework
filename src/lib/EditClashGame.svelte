@@ -1484,6 +1484,9 @@
           {/each}
         </div>
         <div class="ec-build-right">
+          <button type="button" class="ec-action-btn delete-btn" class:armed={deleteMode} data-action="delete-tool" on:click={toggleDeleteMode}>
+            🗑️ Delete
+          </button>
           <button type="button" class="ec-action-btn test" data-action="test-attack" on:click={testAttackOwnBase}>⚔️ Test Attack</button>
           <button type="button" class="ec-action-btn publish" data-action="publish" disabled={publishBusy} on:click={publishMyVillage}>
             🌍 {publishBusy ? 'Publishing…' : 'Publish'}
@@ -1507,10 +1510,6 @@
             {#if count > 0}<span class="ec-b-count">×{count}</span>{/if}
           </button>
         {/each}
-        <button type="button" class="ec-build-card delete" class:selected={deleteMode} data-action="delete-tool" on:click={toggleDeleteMode}>
-          <span class="ec-b-emoji">🗑️</span>
-          <span class="ec-b-name">Delete</span>
-        </button>
       </div>
       {#if movingBuildingId}
         <div class="ec-build-hint">
@@ -1882,7 +1881,7 @@
             <div class="ec-defense-list">
               {#each profile.defenseLog as d (d.id)}
                 <div class="ec-defense-row">
-                  <span class="ec-def-attacker">⚔️ <strong>{d.attacker}</strong></span>
+                  <span class="ec-def-attacker">⚔️ <strong>{d.attacker || 'Guest'}</strong></span>
                   <span>{'⭐'.repeat(d.stars)}{'☆'.repeat(3 - d.stars)}</span>
                   <span>💥 {d.destructionPct}%</span>
                   <span>⏱ {Math.round(d.ticks / 30)}s</span>
@@ -2530,6 +2529,17 @@
     background: linear-gradient(135deg, #8b5cf6, #6366f1);
     color: #ffffff;
   }
+  .ec-action-btn.delete-btn {
+    background: #ffffff;
+    color: #dc2626;
+    border-color: #fca5a5;
+  }
+  .ec-action-btn.delete-btn.armed {
+    background: linear-gradient(135deg, #ef4444, #dc2626);
+    color: #ffffff;
+    border-color: #fecaca;
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25);
+  }
   .ec-action-btn.wide {
     width: 100%;
     margin-top: 0.45rem;
@@ -2759,14 +2769,15 @@
     box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.2);
   }
   .ec-swatches {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 0.32rem;
   }
   .ec-swatch {
-    width: 1.85rem;
-    height: 1.85rem;
-    border-radius: 0.55rem;
+    width: 100%;
+    aspect-ratio: 1;
+    min-height: 1.7rem;
+    border-radius: 0.5rem;
     border: 2px solid #ffffff;
     box-shadow: 0 0 0 1.5px #cbd5e1;
     cursor: pointer;
@@ -3149,6 +3160,12 @@
   .ec-filter-group {
     display: flex;
     gap: 0.3rem;
+  }
+  .ec-filter-bar .ec-select {
+    width: auto;
+    min-width: 140px;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.88rem;
   }
   .ec-select.full {
     width: 100%;

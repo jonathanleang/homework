@@ -358,13 +358,26 @@ console.log('✔ Offline AI generator (30 prompt×theme combos) & 3 auto-layouts
     assert.ok(m.map, `Preset ${p.id} must have 16×16 map`)
     assert.equal(m.map.magFilter, THREE.NearestFilter)
   }
+  const assertFiniteGeometry = (obj, label) => {
+    obj.traverse((m) => {
+      const pos = m.geometry?.attributes?.position
+      if (!pos) return
+      for (let i = 0; i < pos.array.length; i++) {
+        assert.ok(Number.isFinite(pos.array[i]), `${label} has non-finite vertex at ${i}`)
+      }
+      m.geometry.computeBoundingSphere()
+      assert.ok(Number.isFinite(m.geometry.boundingSphere.radius), `${label} boundingSphere radius must be finite`)
+    })
+  }
   for (const type of Object.keys(BUILDING_DEFS)) {
     const model = buildBuildingModel(type, cache, { castleColor: 1 }, { n: true, e: true, s: false, w: true })
     assert.ok(model.children.length > 0, `Building model ${type} must have meshes`)
+    assertFiniteGeometry(model, `Building ${type}`)
   }
   for (const kind of Object.keys(TROOP_DEFS)) {
     const rig = buildTroopModel(kind, cache, 4)
     assert.ok(rig.userData.parts.body, `Troop rig ${kind} must have animated body`)
+    assertFiniteGeometry(rig, `Troop ${kind}`)
   }
   cache.dispose()
   assert.equal(cache.materials.size, 0)

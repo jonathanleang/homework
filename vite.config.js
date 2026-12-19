@@ -15,6 +15,7 @@ export default defineConfig({
         main: resolve(__dirname, 'index.html'),
         editcraft: resolve(__dirname, 'editcraft/index.html'),
         editsurf: resolve(__dirname, 'editsurf/index.html'),
+        editclash: resolve(__dirname, 'editclash/index.html'),
       },
     },
   },

@@ -113,6 +113,13 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
+    --text-h: #1e293b;
+    --text: #475569;
+    color: #1e293b;
+  }
+
+  .game-stage.dark {
+    color: #f8fafc;
   }
 
   .game-stage.fill-parent {

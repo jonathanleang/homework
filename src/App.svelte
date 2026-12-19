@@ -95,7 +95,6 @@
   }
 
   const hubGameViews = new Set(gameItems.filter((i) => !i.href).map((i) => i.view))
-  const ownFullscreenButtonViews = new Set(['editcraft', 'editsurf', 'editclash'])
 
   const validViews = new Set([
     'menu',
@@ -252,7 +251,7 @@
   )
   $: activeSection = sectionOf(view)
   $: isFullScreen = fullScreen && view !== 'menu'
-  $: showTopbarFullscreenBtn = hubGameViews.has(view) && !ownFullscreenButtonViews.has(view)
+  $: showTopbarFullscreenBtn = hubGameViews.has(view)
 
   $: if ($guidedAccess.active && checkBlockedNow(view, $guidedAccess)) {
     redirectBlockedView(true)
@@ -959,7 +958,11 @@
             let:isFullscreen
             let:toggleFullscreen
           >
-            <EditCraftGame standalone={fullScreen || isFullscreen} {isFullscreen} onToggleFullscreen={toggleFullscreen} />
+            <EditCraftGame
+              standalone={fullScreen || isFullscreen}
+              {isFullscreen}
+              onToggleFullscreen={fullScreen || isFullscreen ? toggleFullscreen : null}
+            />
           </GameStage>
         {:else if view === 'editsurf'}
           <GameStage
@@ -972,7 +975,11 @@
             let:isFullscreen
             let:toggleFullscreen
           >
-            <EditSurfGame standalone={fullScreen || isFullscreen} {isFullscreen} onToggleFullscreen={toggleFullscreen} />
+            <EditSurfGame
+              standalone={fullScreen || isFullscreen}
+              {isFullscreen}
+              onToggleFullscreen={fullScreen || isFullscreen ? toggleFullscreen : null}
+            />
           </GameStage>
         {:else if view === 'editclash'}
           <GameStage
@@ -985,7 +992,11 @@
             let:isFullscreen
             let:toggleFullscreen
           >
-            <EditClashGame standalone={fullScreen || isFullscreen} {isFullscreen} onToggleFullscreen={toggleFullscreen} />
+            <EditClashGame
+              standalone={fullScreen || isFullscreen}
+              {isFullscreen}
+              onToggleFullscreen={fullScreen || isFullscreen ? toggleFullscreen : null}
+            />
           </GameStage>
         {:else if view === 'clock'}
           <ClockGame />
@@ -1206,6 +1217,9 @@
   .shell {
     min-height: 100vh;
     width: 100%;
+    --text-h: #1e293b;
+    --text: #475569;
+    color: #1e293b;
     background:
       radial-gradient(circle at 85% 10%, rgba(251, 207, 232, 0.5), transparent 45%),
       radial-gradient(circle at 10% 90%, rgba(186, 230, 253, 0.55), transparent 45%),

@@ -666,7 +666,13 @@
     border-radius: 0;
     box-shadow: none;
   }
-  :global(.game-stage.is-fullscreen) .ui {
-    padding-right: 164px;
+  :global(.game-stage.is-fullscreen) .ui-right {
+    margin-right: 192px;
+  }
+  @media (max-width: 560px) {
+    :global(.game-stage.is-fullscreen) .ui-right {
+      margin-right: 0;
+      margin-top: 2.9rem;
+    }
   }
 </style>

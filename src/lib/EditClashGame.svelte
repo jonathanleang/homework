@@ -69,6 +69,7 @@
   export let standalone = false
   export let isFullscreen = false
   export let onToggleFullscreen = null
+  let topbarHeight = 58
 
   const SWATCHES = UI_ORDER.filter((i) => i !== 0)
   const BUILD_PALETTE = [
@@ -1386,7 +1387,7 @@
   <canvas class="ec-canvas" bind:this={canvasEl} aria-label="EditClash 3D village island"></canvas>
 
   <!-- Top Bar -->
-  <header class="ec-topbar">
+  <header class="ec-topbar" bind:clientHeight={topbarHeight}>
     <div class="ec-brand">
       <span class="ec-logo" aria-hidden="true">⚔️</span>
       <div class="ec-brand-text">
@@ -1440,7 +1441,7 @@
               <svg viewBox="0 0 20 20" fill="none"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             {/if}
           </span>
-          <span class="ec-fs-label">{isFullscreen ? 'Exit Full Screen' : 'Full Screen'}</span>
+          <span class="ec-fs-label">{isFullscreen ? 'Exit' : 'Full'}</span>
         </button>
       {/if}
       <div class="ec-player-wrap">
@@ -2032,7 +2033,7 @@
   {/if}
 
   {#if toastMsg}
-    <div class="ec-toast {toastKind}" role="status">{toastMsg}</div>
+    <div class="ec-toast {toastKind}" style="top: {Math.max(76, topbarHeight + 20)}px" role="status">{toastMsg}</div>
   {/if}
 </div>
 
@@ -2076,14 +2077,14 @@
   .ec-fs-btn {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.34rem 0.68rem;
+    gap: 0.26rem;
+    padding: 0.32rem 0.58rem;
     border-radius: 0.75rem;
     border: 2px solid #cbd5e1;
     background: #1e293b;
     color: #ffffff;
     font-family: inherit;
-    font-size: 0.85rem;
+    font-size: 0.82rem;
     font-weight: 700;
     line-height: 1.1;
     cursor: pointer;
@@ -2134,8 +2135,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.6rem;
-    padding: 0.42rem 0.6rem;
+    gap: 0.4rem;
+    padding: 0.36rem 0.5rem;
     border-radius: 1.1rem;
     background: rgba(255, 255, 255, 0.92);
     border: 2px solid rgba(255, 255, 255, 0.95);
@@ -2146,10 +2147,10 @@
   .ec-brand {
     display: flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.36rem;
   }
   .ec-logo {
-    font-size: 1.55rem;
+    font-size: 1.4rem;
     line-height: 1;
     filter: drop-shadow(0 2px 2px rgba(15, 23, 42, 0.15));
   }
@@ -2158,26 +2159,28 @@
     line-height: 1.05;
   }
   .ec-title {
-    font-size: 1.18rem;
+    font-size: 1.08rem;
     font-weight: 700;
     color: #1e1b4b;
+    white-space: nowrap;
   }
   .ec-title em {
     font-style: normal;
     color: #d97706;
   }
   .ec-subtitle {
-    font-size: 0.72rem;
+    font-size: 0.7rem;
     color: #64748b;
     font-family: system-ui, sans-serif;
     font-weight: 700;
+    white-space: nowrap;
   }
 
   .ec-mode-tabs {
     display: flex;
-    gap: 0.25rem;
+    gap: 0.18rem;
     background: #f1f5f9;
-    padding: 0.2rem;
+    padding: 0.16rem;
     border-radius: 0.9rem;
   }
   .ec-mode-tabs button {
@@ -2185,9 +2188,9 @@
     background: transparent;
     color: #475569;
     font-family: inherit;
-    font-size: 0.95rem;
+    font-size: 0.88rem;
     font-weight: 700;
-    padding: 0.38rem 0.68rem;
+    padding: 0.34rem 0.52rem;
     border-radius: 0.7rem;
     cursor: pointer;
     transition: transform 0.1s ease, background 0.15s ease, color 0.15s ease;
@@ -2208,12 +2211,12 @@
   .ec-top-actions {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.25rem;
   }
   .ec-pill {
-    padding: 0.3rem 0.65rem;
+    padding: 0.24rem 0.52rem;
     border-radius: 999px;
-    font-size: 0.95rem;
+    font-size: 0.88rem;
     font-weight: 700;
     white-space: nowrap;
   }
@@ -2224,14 +2227,14 @@
     box-shadow: 0 2px 6px rgba(217, 119, 6, 0.25);
   }
   .ec-icon-btn {
-    width: 2.15rem;
-    height: 2.15rem;
+    width: 1.95rem;
+    height: 1.95rem;
     display: grid;
     place-items: center;
     border-radius: 0.7rem;
     border: 2px solid #e2e8f0;
     background: #ffffff;
-    font-size: 1.05rem;
+    font-size: 0.96rem;
     cursor: pointer;
     opacity: 0.65;
     transition: transform 0.1s ease, opacity 0.15s ease;

@@ -1125,7 +1125,7 @@
               <svg viewBox="0 0 20 20" fill="none"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             {/if}
           </span>
-          <span class="fs-btn-label">{isFullscreen ? 'Exit Full Screen' : 'Full Screen'}</span>
+          <span class="fs-btn-label">{isFullscreen ? 'Exit' : 'Full'}</span>
         </button>
       {/if}
     </div>
@@ -1827,6 +1827,9 @@
     background: linear-gradient(135deg, #334155, #1e293b);
     border-color: #94a3b8;
     color: #f8fafc;
+    padding: 0.34rem 0.62rem;
+    font-size: 0.86rem;
+    white-space: nowrap;
   }
   .fs-btn-ico {
     display: inline-flex;
@@ -1854,8 +1857,8 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.45rem;
-    padding: 0.5rem 0.65rem;
+    gap: 0.35rem;
+    padding: 0.44rem 0.55rem;
     background: linear-gradient(90deg, #1e293b 0%, #0f172a 100%);
     border-bottom: 3px solid #334155;
     z-index: 10;
@@ -1864,7 +1867,7 @@
   .realm-tabs {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.3rem;
+    gap: 0.25rem;
   }
 
   .realm-tab {
@@ -1872,13 +1875,13 @@
     background: #1e293b;
     color: #e2e8f0;
     border-radius: 0.7rem;
-    padding: 0.36rem 0.68rem;
+    padding: 0.32rem 0.56rem;
     font-family: 'Pixelify Sans', sans-serif;
-    font-size: 0.92rem;
+    font-size: 0.88rem;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    gap: 0.28rem;
+    gap: 0.24rem;
     transition: transform 0.1s ease, background 0.15s ease;
   }
   .realm-tab:hover {

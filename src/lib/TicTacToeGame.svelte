@@ -476,6 +476,7 @@
   .reset-scores {
     border: 1.5px solid #e5e7eb;
     background: #f9fafb;
+    color: #374151;
     border-radius: 0.7rem;
     padding: 0 0.6rem;
     cursor: pointer;

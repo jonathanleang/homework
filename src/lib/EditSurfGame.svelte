@@ -1090,7 +1090,7 @@
               <svg viewBox="0 0 20 20" fill="none"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             {/if}
           </span>
-          <span class="fs-btn-label">{isFullscreen ? 'Exit Full Screen' : 'Full Screen'}</span>
+          <span class="fs-btn-label">{isFullscreen ? 'Exit' : 'Full'}</span>
         </button>
       {/if}
     </div>
@@ -1773,7 +1773,9 @@
   .nav-btn.fs-nav-btn {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
+    gap: 0.26rem;
+    padding: 0.28rem 0.56rem;
+    font-size: 0.82rem;
     white-space: nowrap;
     background: rgba(15, 23, 42, 0.55);
     border-color: rgba(255, 255, 255, 0.36);
@@ -1806,9 +1808,9 @@
     z-index: 20;
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.4rem;
     flex-wrap: wrap;
-    padding: 0.5rem 0.75rem;
+    padding: 0.42rem 0.6rem;
     background: linear-gradient(90deg, #1e1b4b 0%, #312e81 50%, #4c1d95 100%);
     border-bottom: 3px solid rgba(255, 255, 255, 0.16);
     flex-shrink: 0;
@@ -1816,20 +1818,20 @@
   .brand-chip {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
-    padding: 0.28rem 0.65rem;
+    gap: 0.32rem;
+    padding: 0.24rem 0.56rem;
     border-radius: 999px;
     background: linear-gradient(135deg, #f97316, #ec4899);
     border: 2px solid rgba(255, 255, 255, 0.55);
     font-weight: 900;
-    font-size: 1.02rem;
+    font-size: 0.94rem;
     white-space: nowrap;
   }
-  .brand-emoji { font-size: 1.2rem; }
+  .brand-emoji { font-size: 1.1rem; }
   .brand-name strong { color: #fef08a; }
   .mode-nav {
     display: flex;
-    gap: 0.3rem;
+    gap: 0.24rem;
     flex-wrap: wrap;
   }
   .nav-btn {
@@ -1838,8 +1840,8 @@
     color: #e2e8f0;
     font-family: inherit;
     font-weight: 800;
-    font-size: 0.88rem;
-    padding: 0.35rem 0.72rem;
+    font-size: 0.84rem;
+    padding: 0.3rem 0.58rem;
     border-radius: 999px;
     cursor: pointer;
     transition: transform 0.12s ease, background 0.15s ease;
@@ -1858,28 +1860,28 @@
     margin-left: auto;
     display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.28rem;
     flex-wrap: wrap;
   }
   .theme-pills {
     display: flex;
-    gap: 0.22rem;
+    gap: 0.16rem;
     background: rgba(15, 23, 42, 0.45);
-    padding: 0.2rem;
+    padding: 0.18rem;
     border-radius: 999px;
     border: 1.5px solid rgba(255, 255, 255, 0.15);
   }
   .theme-pill {
     display: inline-flex;
     align-items: center;
-    gap: 0.22rem;
+    gap: 0.18rem;
     border: none;
     background: transparent;
     color: #cbd5e1;
     font-family: inherit;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 800;
-    padding: 0.24rem 0.48rem;
+    padding: 0.22rem 0.42rem;
     border-radius: 999px;
     cursor: pointer;
   }

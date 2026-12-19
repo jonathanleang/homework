@@ -2580,4 +2580,24 @@
     .steer-pad { min-width: 120px; padding: 12px 18px; font-size: 1.05rem; }
     .tool-label { display: none; }
   }
+
+  :global(.game-stage.is-fullscreen) .edittrack-root,
+  :global(.game-stage.fill-parent) .edittrack-root {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  :global(.game-stage.is-fullscreen) .top-strip,
+  :global(.game-stage.is-fullscreen) .play-hud,
+  :global(.game-stage.is-fullscreen) .editor-topbar,
+  :global(.game-stage.is-fullscreen) .explore-top {
+    padding-right: 170px;
+  }
 </style>

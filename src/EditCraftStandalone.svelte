@@ -1,5 +1,6 @@
 <script>
   import EditCraftGame from './lib/EditCraftGame.svelte'
+  import GameStage from './lib/GameStage.svelte'
   import { starToast } from './lib/starBank.js'
   import { guidedAccess, guidedProgress, guidedToast } from './lib/guidedAccess.js'
 
@@ -60,11 +61,13 @@
       </div>
     </main>
   {:else}
-    <EditCraftGame standalone={true} />
+    <GameStage gameId="editcraft" dark={true} hasOwnButton={true} fillParent={true} let:isFullscreen let:toggleFullscreen>
+      <EditCraftGame standalone={true} {isFullscreen} onToggleFullscreen={toggleFullscreen} />
 
-    <a class="homework-home-link" href="../" aria-label="Back to Kids Homework">
-      <span aria-hidden="true">🏠</span> Homework
-    </a>
+      <a class="homework-home-link" href="../" aria-label="Back to Kids Homework">
+        <span aria-hidden="true">🏠</span> Homework
+      </a>
+    </GameStage>
   {/if}
 
   {#if $starToast}

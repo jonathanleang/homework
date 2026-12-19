@@ -62,6 +62,8 @@
   import { surfAudio } from './editsurf/sfx.js'
 
   export let standalone = false
+  export let isFullscreen = false
+  export let onToggleFullscreen = null
 
   let state = loadSurfState()
   surfAudio.setSoundEnabled(state.settings.sound)
@@ -1067,6 +1069,30 @@
       <button class="icon-btn" data-action="toggle-music" on:click={toggleMusic} aria-label="Toggle Music" title="Music">
         {state.settings.music ? '🎵' : '🚫🎵'}
       </button>
+      {#if onToggleFullscreen}
+        <button
+          type="button"
+          class="nav-btn fs-nav-btn"
+          class:active={isFullscreen}
+          data-action="toggle-fullscreen"
+          aria-pressed={isFullscreen}
+          aria-label={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+          title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Full Screen'}
+          on:click={(e) => {
+            e.currentTarget?.blur?.()
+            onToggleFullscreen()
+          }}
+        >
+          <span class="fs-btn-ico" aria-hidden="true">
+            {#if isFullscreen}
+              <svg viewBox="0 0 20 20" fill="none"><path d="M7 3v4H3M13 3v4h4M7 17v-4H3M13 17v-4h4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            {:else}
+              <svg viewBox="0 0 20 20" fill="none"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            {/if}
+          </span>
+          <span class="fs-btn-label">{isFullscreen ? 'Exit Full Screen' : 'Full Screen'}</span>
+        </button>
+      {/if}
     </div>
   </header>
 
@@ -1735,13 +1761,38 @@
     box-sizing: border-box;
   }
   .surf-shell.standalone {
-    height: 100vh;
-    height: 100dvh;
+    width: 100%;
+    height: 100%;
     min-height: 0;
     max-height: none;
+    margin: 0;
     border: none;
     border-radius: 0;
     box-shadow: none;
+  }
+  .nav-btn.fs-nav-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    white-space: nowrap;
+    background: rgba(15, 23, 42, 0.55);
+    border-color: rgba(255, 255, 255, 0.36);
+    color: #ffffff;
+  }
+  .nav-btn.fs-nav-btn.active {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border-color: #e0e7ff;
+    color: #ffffff;
+  }
+  .fs-btn-ico {
+    display: inline-flex;
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+  }
+  .fs-btn-ico svg {
+    width: 100%;
+    height: 100%;
   }
   .surf-shell *,
   .surf-shell *::before,
@@ -2684,7 +2735,7 @@
 
   @media (max-width: 680px) {
     .surf-shell { min-height: 520px; height: calc(100vh - 7.5rem); border-radius: 1rem; }
-    .surf-shell.standalone { height: 100dvh; }
+    .surf-shell.standalone { height: 100%; min-height: 0; border-radius: 0; }
     .top-bar { padding: 0.4rem 0.5rem; gap: 0.35rem; }
     .brand-name { display: none; }
     .nav-btn { font-size: 0.78rem; padding: 0.3rem 0.55rem; }

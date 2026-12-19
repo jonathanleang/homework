@@ -655,4 +655,18 @@
     height: 100%;
     object-fit: cover;
   }
+
+  :global(.game-stage.is-fullscreen) .game-wrapper,
+  :global(.game-stage.fill-parent) .game-wrapper {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(.game-stage.is-fullscreen) .ui {
+    padding-right: 164px;
+  }
 </style>

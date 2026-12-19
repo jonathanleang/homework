@@ -28,6 +28,8 @@
   import StatsGame from './lib/StatsGame.svelte'
   import StickerBook from './lib/StickerBook.svelte'
   import GuidedAccessModal from './lib/GuidedAccessModal.svelte'
+  import GameStage from './lib/GameStage.svelte'
+  import { exitAnyFullscreen } from './lib/fullscreen.js'
   import { starBank, starToast } from './lib/starBank.js'
   import { burstConfetti, playChime } from './lib/letterHelpers.js'
   import {
@@ -91,6 +93,9 @@
     videos: videoItems.map((i) => i.view),
     games: gameItems.map((i) => i.view),
   }
+
+  const hubGameViews = new Set(gameItems.filter((i) => !i.href).map((i) => i.view))
+  const ownFullscreenButtonViews = new Set(['editcraft', 'editsurf', 'editclash'])
 
   const validViews = new Set([
     'menu',
@@ -233,6 +238,8 @@
   let returnView = 'menu'
   let sidebarOpen = false
   let guidedModalOpen = false
+  let activeGameStage = null
+  let stageFullscreen = false
 
   let hwFilter = 'all'
   let hwSort = 'numbers-first'
@@ -245,6 +252,7 @@
   )
   $: activeSection = sectionOf(view)
   $: isFullScreen = fullScreen && view !== 'menu'
+  $: showTopbarFullscreenBtn = hubGameViews.has(view) && !ownFullscreenButtonViews.has(view)
 
   $: if ($guidedAccess.active && checkBlockedNow(view, $guidedAccess)) {
     redirectBlockedView(true)
@@ -280,6 +288,8 @@
   }
 
   function redirectBlockedView(showToast = true) {
+    exitAnyFullscreen()
+    stageFullscreen = false
     const fallback = getFallbackHomeworkView()
     fullScreen = false
     sidebarOpen = false
@@ -309,6 +319,13 @@
       redirectBlockedView(true)
       return
     }
+    if (next !== view) {
+      exitAnyFullscreen()
+      stageFullscreen = false
+      if (typeof window !== 'undefined') {
+        window.scrollTo(0, 0)
+      }
+    }
     if (view === 'menu' || view === 'year2' || view === 'homework' || view === 'videos' || view === 'games') {
       returnView = view
     }
@@ -333,6 +350,10 @@
       return
     }
     const nextView = normalizeView(candidate) || 'menu'
+    if (nextView !== view) {
+      exitAnyFullscreen()
+      stageFullscreen = false
+    }
     if (nextView === 'menu' || nextView === 'year2' || nextView === 'homework' || nextView === 'videos' || nextView === 'games') {
       returnView = nextView
     }
@@ -859,27 +880,113 @@
         {#if !isFullScreen}
           <nav class="topbar">
             <button class="back-btn" on:click={() => go(returnView)} aria-label="Back">← Back</button>
-            {#if view !== 'stickers'}
-              <button class="topbar-star-btn" on:click={() => go('stickers')} aria-label="Open Sticker Book">
-                ⭐ {$starBank.balance}
-              </button>
-            {/if}
+            <div class="topbar-actions">
+              {#if showTopbarFullscreenBtn && !stageFullscreen}
+                <button
+                  type="button"
+                  class="topbar-fs-btn"
+                  data-action="toggle-fullscreen"
+                  aria-pressed="false"
+                  aria-label="Full Screen"
+                  on:click={(e) => {
+                    e.currentTarget?.blur?.()
+                    activeGameStage?.toggle()
+                  }}
+                >
+                  <svg class="topbar-fs-ico" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                  <span>Full Screen</span>
+                </button>
+              {/if}
+              {#if view !== 'stickers'}
+                <button class="topbar-star-btn" on:click={() => go('stickers')} aria-label="Open Sticker Book">
+                  ⭐ {$starBank.balance}
+                </button>
+              {/if}
+            </div>
           </nav>
         {/if}
         {#if view === 'find'}
-          <FindStarGame />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="find"
+            panel={true}
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+          >
+            <FindStarGame />
+          </GameStage>
         {:else if view === 'editdash'}
-          <EditDashGame />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="editdash"
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+          >
+            <EditDashGame />
+          </GameStage>
         {:else if view === 'edittrack'}
-          <EditTrackGame />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="edittrack"
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+          >
+            <EditTrackGame />
+          </GameStage>
         {:else if view === 'editclimb'}
-          <EditClimbGame />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="editclimb"
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+          >
+            <EditClimbGame />
+          </GameStage>
         {:else if view === 'editcraft'}
-          <EditCraftGame standalone={fullScreen} />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="editcraft"
+            dark={true}
+            hasOwnButton={true}
+            fillParent={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+            let:isFullscreen
+            let:toggleFullscreen
+          >
+            <EditCraftGame standalone={fullScreen || isFullscreen} {isFullscreen} onToggleFullscreen={toggleFullscreen} />
+          </GameStage>
         {:else if view === 'editsurf'}
-          <EditSurfGame standalone={fullScreen} />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="editsurf"
+            dark={true}
+            hasOwnButton={true}
+            fillParent={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+            let:isFullscreen
+            let:toggleFullscreen
+          >
+            <EditSurfGame standalone={fullScreen || isFullscreen} {isFullscreen} onToggleFullscreen={toggleFullscreen} />
+          </GameStage>
         {:else if view === 'editclash'}
-          <EditClashGame standalone={fullScreen} />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="editclash"
+            dark={true}
+            hasOwnButton={true}
+            fillParent={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+            let:isFullscreen
+            let:toggleFullscreen
+          >
+            <EditClashGame standalone={fullScreen || isFullscreen} {isFullscreen} onToggleFullscreen={toggleFullscreen} />
+          </GameStage>
         {:else if view === 'clock'}
           <ClockGame />
         {:else if view === 'stats'}
@@ -889,11 +996,23 @@
         {:else if view === 'stickers'}
           <StickerBook />
         {:else if view === 'wheel'}
-          <header class="page-head">
-            <h1>Spin the Wheel</h1>
-            <p>Enter how many numbers and spin</p>
-          </header>
-          <SpinWheel />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="wheel"
+            panel={true}
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+            let:isFullscreen
+          >
+            {#if !isFullscreen}
+              <header class="page-head">
+                <h1>Spin the Wheel</h1>
+                <p>Enter how many numbers and spin</p>
+              </header>
+            {/if}
+            <SpinWheel />
+          </GameStage>
         {:else if view === 'math'}
           <MathAddGame />
         {:else if view === 'minus'}
@@ -911,11 +1030,37 @@
         {:else if view === 'copybook-print'}
           <CopybookPrintGame />
         {:else if view === 'memory'}
-          <MemoryGame />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="memory"
+            panel={true}
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+          >
+            <MemoryGame />
+          </GameStage>
         {:else if view === 'rocket'}
-          <RocketGame />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="rocket"
+            dark={true}
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+          >
+            <RocketGame />
+          </GameStage>
         {:else if view === 'whack'}
-          <WhackAMoleGame />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="whack"
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+          >
+            <WhackAMoleGame />
+          </GameStage>
         {:else if view === 'youtube'}
           <YouTubePlayer videoId="wa6Itbqw29g" title="Numberblocks: Shapes" onpick={(v) => go(v.view)} />
         {:else if view === 'youtube2'}
@@ -927,9 +1072,27 @@
         {:else if view === 'fishguys'}
           <YouTubePlayer videoId="iH9jDCB2M3M" title="The Fish Guys" onpick={(v) => go(v.view)} />
         {:else if view === 'dig'}
-          <DiggingGame />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="dig"
+            panel={true}
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+          >
+            <DiggingGame />
+          </GameStage>
         {:else if view === 'tictactoe'}
-          <TicTacToeGame />
+          <GameStage
+            bind:this={activeGameStage}
+            gameId="tictactoe"
+            panel={true}
+            fillParent={isFullScreen}
+            showFloatingWhenEmbedded={isFullScreen}
+            onFullscreenChange={(s) => (stageFullscreen = s.active)}
+          >
+            <TicTacToeGame />
+          </GameStage>
         {/if}
       {/if}
     </div>
@@ -1513,6 +1676,42 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+  .topbar-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    margin-left: auto;
+  }
+  .topbar-fs-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border: 3px solid #ffffff;
+    border-radius: 999px;
+    padding: 0.45rem 1rem;
+    font-family: inherit;
+    font-weight: 800;
+    font-size: 0.92rem;
+    color: #ffffff;
+    background: linear-gradient(135deg, #0ea5e9, #4f46e5);
+    cursor: pointer;
+    box-shadow: 0 5px 14px rgba(14, 165, 233, 0.32);
+    transition: transform 0.12s ease, filter 0.15s ease;
+    white-space: nowrap;
+  }
+  .topbar-fs-btn:hover {
+    transform: translateY(-2px);
+    filter: brightness(1.06);
+  }
+  .topbar-fs-btn:active {
+    transform: scale(0.95);
+  }
+  .topbar-fs-ico {
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
   }
   .topbar-star-btn {
     border: 3px solid #ffffff;

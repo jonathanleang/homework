@@ -591,7 +591,8 @@ export class EditCraftWorld3D {
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(this._handleResize)
       this.resizeObserver.observe(canvas.parentElement || canvas)
-    } else {
+    }
+    if (typeof window !== 'undefined') {
       window.addEventListener('resize', this._handleResize)
     }
     this._handleResize()
@@ -1674,7 +1675,8 @@ export class EditCraftWorld3D {
     this.canvas.removeEventListener('contextmenu', this._onContextMenu)
     if (this.resizeObserver) {
       this.resizeObserver.disconnect()
-    } else {
+    }
+    if (typeof window !== 'undefined') {
       window.removeEventListener('resize', this._handleResize)
     }
 

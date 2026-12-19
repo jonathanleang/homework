@@ -271,6 +271,7 @@
   })
 </script>
 
+<div class="ttt-root">
 <header class="header">
   <div class="art-strip">
     <div class="art-fallback">🐶 ❌ ⭕ 🚀 🏆</div>
@@ -350,8 +351,17 @@
     {/if}
   </div>
 </section>
+</div>
 
 <style>
+  .ttt-root {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    box-sizing: border-box;
+  }
   .header {
     display: grid;
     gap: 0.5rem;
@@ -570,5 +580,33 @@
   @keyframes strike {
     from { scale: 0 1; }
     to { scale: 1 1; }
+  }
+
+  :global(.game-stage.is-fullscreen) .ttt-root,
+  :global(.game-stage.fill-parent) .ttt-root {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    justify-content: center;
+    padding: 0.75rem 1.25rem;
+    gap: 1rem;
+  }
+  :global(.game-stage.is-fullscreen) .art-strip {
+    height: 44px;
+    max-width: 440px;
+  }
+  :global(.game-stage.is-fullscreen) .board {
+    width: min(500px, 82vw, calc(100dvh - 300px));
+  }
+  @media (min-width: 860px) {
+    :global(.game-stage.is-fullscreen) .ttt-root {
+      flex-direction: row;
+      justify-content: center;
+      align-items: center;
+      gap: 2.5rem;
+    }
+    :global(.game-stage.is-fullscreen) .board {
+      width: min(540px, 48vw, calc(100dvh - 110px));
+    }
   }
 </style>

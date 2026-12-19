@@ -988,7 +988,8 @@ export class EditClashWorld3D {
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(this._handleResize)
       this.resizeObserver.observe(canvas.parentElement || canvas)
-    } else if (typeof window !== 'undefined') {
+    }
+    if (typeof window !== 'undefined') {
       window.addEventListener('resize', this._handleResize)
     }
     this._handleResize()

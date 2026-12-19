@@ -513,12 +513,15 @@
     const gap = 12
     const boardChrome = 16
     const cellGap = 3
+    const inFs = Boolean(playEl.closest('.game-stage.is-fullscreen'))
     const availW = playEl.clientWidth - (side ? dpadEl.offsetWidth + gap : 0)
-    const boardTop = boardEl.getBoundingClientRect().top + window.scrollY
-    const pagePad = parseFloat(getComputedStyle(playEl.closest('main') ?? document.body).paddingBottom) || 0
+    const rectTop = boardEl.getBoundingClientRect().top
+    const boardTop = inFs ? Math.max(0, rectTop) : rectTop + window.scrollY
+    const pagePad = inFs ? 12 : parseFloat(getComputedStyle(playEl.closest('main') ?? document.body).paddingBottom) || 0
     const availH = window.innerHeight - boardTop - (side ? 0 : dpadEl.offsetHeight + gap) - pagePad - 4
 
-    let size = Math.min((availW - boardChrome - cellGap * (WIDTH - 1)) / WIDTH, 60)
+    const maxCell = inFs ? 76 : 60
+    let size = Math.min((availW - boardChrome - cellGap * (WIDTH - 1)) / WIDTH, maxCell)
     let rows = Math.floor((availH - boardChrome + cellGap) / (size + cellGap))
     if (rows < 8) {
       rows = 8
@@ -1029,4 +1032,23 @@
   .left { grid-area: left; }
   .down { grid-area: down; }
   .right { grid-area: right; }
+
+  :global(.game-stage.is-fullscreen) .game,
+  :global(.game-stage.fill-parent) .game {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    min-height: 100%;
+    padding: 0.5rem 1rem;
+    box-sizing: border-box;
+    align-content: start;
+  }
+  :global(.game-stage.is-fullscreen) .art-strip {
+    height: 44px;
+    max-width: 720px;
+  }
+  :global(.game-stage.is-fullscreen) .hud {
+    padding-left: 0;
+    padding-right: 170px;
+  }
 </style>

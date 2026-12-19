@@ -657,7 +657,8 @@ export class EditSurfWorld3D {
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(this._handleResize)
       this.resizeObserver.observe(canvas.parentElement || canvas)
-    } else {
+    }
+    if (typeof window !== 'undefined') {
       window.addEventListener('resize', this._handleResize)
     }
     this._handleResize()
@@ -1823,7 +1824,7 @@ export class EditSurfWorld3D {
     this.canvas.removeEventListener('wheel', this._onWheel)
     this.canvas.removeEventListener('contextmenu', this._onContextMenu)
     this.resizeObserver?.disconnect?.()
-    if (!this.resizeObserver) window.removeEventListener('resize', this._handleResize)
+    if (typeof window !== 'undefined') window.removeEventListener('resize', this._handleResize)
 
     for (const p of this.particles) p.mesh.material.dispose()
     this.particleGeo.dispose()

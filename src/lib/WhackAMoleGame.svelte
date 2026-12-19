@@ -714,4 +714,28 @@
     height: 100%;
     object-fit: cover;
   }
+
+  :global(.game-stage.is-fullscreen) .game-wrapper,
+  :global(.game-stage.fill-parent) .game-wrapper {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    min-height: 100%;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0.85rem 1.25rem;
+  }
+  :global(.game-stage.is-fullscreen) .overlay {
+    border-radius: 0;
+  }
+  :global(.game-stage.is-fullscreen) .game-header {
+    width: min(100%, 720px);
+    margin: 0 auto 0.65rem;
+    padding-right: 1rem;
+  }
+  :global(.game-stage.is-fullscreen) .board {
+    width: min(76vw, calc(100dvh - 230px), 600px);
+    max-width: none;
+  }
 </style>

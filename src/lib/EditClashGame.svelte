@@ -67,6 +67,8 @@
   import { cacheCustomTexture } from './editcraft/storage.js'
 
   export let standalone = false
+  export let isFullscreen = false
+  export let onToggleFullscreen = null
 
   const SWATCHES = UI_ORDER.filter((i) => i !== 0)
   const BUILD_PALETTE = [
@@ -1417,6 +1419,30 @@
       <button type="button" class="ec-icon-btn" class:on={profile?.settings.music && !isMuted} data-action="toggle-music" title="Chiptune music" on:click={toggleMusic}>
         🎵
       </button>
+      {#if onToggleFullscreen}
+        <button
+          type="button"
+          class="ec-fs-btn"
+          class:active={isFullscreen}
+          data-action="toggle-fullscreen"
+          aria-pressed={isFullscreen}
+          aria-label={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+          title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Full Screen'}
+          on:click={(e) => {
+            e.currentTarget?.blur?.()
+            onToggleFullscreen()
+          }}
+        >
+          <span class="ec-fs-ico" aria-hidden="true">
+            {#if isFullscreen}
+              <svg viewBox="0 0 20 20" fill="none"><path d="M7 3v4H3M13 3v4h4M7 17v-4H3M13 17v-4h4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            {:else}
+              <svg viewBox="0 0 20 20" fill="none"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            {/if}
+          </span>
+          <span class="ec-fs-label">{isFullscreen ? 'Exit Full Screen' : 'Full Screen'}</span>
+        </button>
+      {/if}
       <div class="ec-player-wrap">
         <button type="button" class="ec-player-badge" data-action="player-menu" on:click={() => (showPlayerMenu = !showPlayerMenu)}>
           👤 <strong>{session?.username || 'Player'}</strong> ▾
@@ -2038,13 +2064,51 @@
   }
 
   .ec-host.standalone {
-    height: 100vh;
-    height: 100dvh;
-    min-height: 100vh;
-    min-height: 100dvh;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
     border-radius: 0;
     border: none;
     box-shadow: none;
+  }
+
+  .ec-fs-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.34rem 0.68rem;
+    border-radius: 0.75rem;
+    border: 2px solid #cbd5e1;
+    background: #1e293b;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 0.85rem;
+    font-weight: 700;
+    line-height: 1.1;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+  .ec-fs-ico {
+    display: inline-flex;
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+  }
+  .ec-fs-ico svg {
+    width: 100%;
+    height: 100%;
+  }
+  .ec-fs-btn:hover {
+    background: #334155;
+    border-color: #38bdf8;
+    transform: translateY(-1px);
+  }
+  .ec-fs-btn.active {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border-color: #c7d2fe;
+    color: #ffffff;
   }
 
   .ec-canvas {
@@ -3393,10 +3457,15 @@
     border-color: #fca5a5;
   }
 
-    @media (max-width: 820px) {
+  @media (max-width: 820px) {
     .ec-host {
       min-height: 520px;
       height: 86vh;
+    }
+    .ec-host.standalone {
+      min-height: 0;
+      height: 100%;
+      border-radius: 0;
     }
     .ec-topbar {
       gap: 0.35rem;

@@ -11,6 +11,16 @@ html, body, #canvas {
 	border: 0;
 }
 
+html, body {
+	width: 100%;
+	height: 100%;
+}
+
+html.hw-fs-scroll-lock,
+body.hw-fs-scroll-lock {
+	overflow: hidden !important;
+}
+
 body {
 	color: white;
 	background-color: black;
@@ -18,8 +28,154 @@ body {
 	touch-action: none;
 }
 
+#editbird-stage {
+	position: relative;
+	width: 100vw;
+	height: 100vh;
+	height: 100dvh;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+	background: #000;
+}
+
+#editbird-stage:fullscreen,
+#editbird-stage:-webkit-full-screen,
+#editbird-stage.hw-css-fullscreen {
+	position: fixed !important;
+	inset: 0 !important;
+	width: 100vw !important;
+	height: 100vh !important;
+	height: 100dvh !important;
+	z-index: 9999 !important;
+	margin: 0 !important;
+	border-radius: 0 !important;
+	overflow: hidden !important;
+}
+
 #canvas {
 	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.eb-fs-btn {
+	position: fixed;
+	top: 12px;
+	right: 12px;
+	z-index: 30;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 13px;
+	border-radius: 999px;
+	border: 2px solid rgba(255, 255, 255, 0.88);
+	background: rgba(15, 23, 42, 0.82);
+	color: #ffffff;
+	font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	font-size: 13px;
+	font-weight: 800;
+	line-height: 1.15;
+	cursor: pointer;
+	backdrop-filter: blur(6px);
+	box-shadow: 0 4px 14px rgba(15, 23, 42, 0.4);
+	transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.eb-fs-btn:hover {
+	background: rgba(30, 41, 59, 0.96);
+	border-color: #38bdf8;
+	transform: translateY(-1px);
+}
+
+.eb-fs-btn.active {
+	background: linear-gradient(135deg, rgba(79, 70, 229, 0.92), rgba(124, 58, 237, 0.92));
+	border-color: #ffffff;
+}
+
+.eb-home-link {
+	position: fixed;
+	left: 12px;
+	bottom: 12px;
+	z-index: 30;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 5px 12px;
+	border-radius: 999px;
+	border: 2px solid rgba(255, 255, 255, 0.45);
+	background: rgba(15, 23, 42, 0.78);
+	color: #f8fafc;
+	font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	font-size: 13px;
+	font-weight: 700;
+	text-decoration: none;
+	backdrop-filter: blur(6px);
+	box-shadow: 0 4px 12px rgba(15, 23, 42, 0.35);
+}
+
+.eb-home-link:hover {
+	background: rgba(30, 41, 59, 0.95);
+	border-color: #38bdf8;
+}
+
+#eb-lock-screen {
+	display: none;
+	position: fixed;
+	inset: 0;
+	z-index: 100;
+	place-items: center;
+	padding: 24px 16px;
+	box-sizing: border-box;
+	background: linear-gradient(160deg, #1e1b4b 0%, #312e81 50%, #0f172a 100%);
+	font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+#eb-lock-screen.visible {
+	display: grid;
+}
+
+.eb-lock-card {
+	width: min(100%, 460px);
+	padding: 28px 24px;
+	border-radius: 24px;
+	background: #ffffff;
+	color: #1e293b;
+	border: 4px solid #c7d2fe;
+	box-shadow: 0 24px 60px rgba(15, 23, 42, 0.5);
+	text-align: center;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 14px;
+	box-sizing: border-box;
+}
+
+.eb-lock-card h1 {
+	margin: 0;
+	font-size: 24px;
+	color: #1e1b4b;
+}
+
+.eb-lock-card p {
+	margin: 0;
+	font-size: 15px;
+	color: #475569;
+}
+
+.eb-lock-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	padding: 12px 20px;
+	border-radius: 999px;
+	background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 55%, #ec4899 100%);
+	color: #ffffff;
+	font-size: 16px;
+	font-weight: 800;
+	text-decoration: none;
+	box-sizing: border-box;
 }
 
 #canvas:focus {
@@ -95,27 +251,195 @@ body {
 
 	</head>
 	<body>
-		<canvas id="canvas">
-			Your browser does not support the canvas tag.
-		</canvas>
+		<div id="eb-lock-screen" aria-labelledby="eb-lock-title">
+			<div class="eb-lock-card">
+				<div style="font-size: 46px; line-height: 1;" aria-hidden="true">🦉🔒</div>
+				<h1 id="eb-lock-title">🔒 Finish Your Homework First!</h1>
+				<p>Complete your homework goals to unlock <strong>EditBird 2</strong> and reward time!</p>
+				<a class="eb-lock-btn" href="../">📚 Go to Homework →</a>
+			</div>
+		</div>
 
-		<noscript>
-			Your browser does not support JavaScript.
-		</noscript>
+		<div id="editbird-stage" data-game-stage="editbird" data-fullscreen-active="false" data-fullscreen-mode="none">
+			<canvas id="canvas">
+				Your browser does not support the canvas tag.
+			</canvas>
 
-		<div id="status">
-			<img id="status-splash" class="show-image--true fullsize--true use-filter--false" src="index.png" alt="">
-			<progress id="status-progress"></progress>
-			<div id="status-notice"></div>
+			<button
+				type="button"
+				id="eb-fs-btn"
+				class="eb-fs-btn"
+				data-action="toggle-fullscreen"
+				aria-pressed="false"
+				aria-label="Full Screen"
+				title="Full Screen"
+			>
+				<span id="eb-fs-icon" style="display:inline-flex;width:15px;height:15px;" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" style="width:100%;height:100%"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
+				<span id="eb-fs-label">Full Screen</span>
+			</button>
+
+			<a class="eb-home-link" href="../" aria-label="Back to Kids Homework">
+				<span aria-hidden="true">🏠</span> Homework
+			</a>
+
+			<noscript>
+				Your browser does not support JavaScript.
+			</noscript>
+
+			<div id="status">
+				<img id="status-splash" class="show-image--true fullsize--true use-filter--false" src="index.png" alt="">
+				<progress id="status-progress"></progress>
+				<div id="status-notice"></div>
+			</div>
 		</div>
 
 		<script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":4264580,"index.wasm":37695054},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
-const GODOT_THREADS_ENABLED = false;
-const engine = new Engine(GODOT_CONFIG);
-
 (function () {
+	const stageEl = document.getElementById('editbird-stage');
+	const fsBtn = document.getElementById('eb-fs-btn');
+	const fsIcon = document.getElementById('eb-fs-icon');
+	const fsLabel = document.getElementById('eb-fs-label');
+	const lockScreen = document.getElementById('eb-lock-screen');
+
+	function isGuidedLocked() {
+		try {
+			const raw = window.localStorage.getItem('kids_homework_guided_access_v1');
+			if (!raw) return false;
+			const ga = JSON.parse(raw);
+			return Boolean(ga && ga.active && (ga.status === 'locked' || ga.unlockGames === false));
+		} catch {
+			return false;
+		}
+	}
+
+	let fsMode = 'none';
+
+	function getNativeFsEl() {
+		return document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement || document.msFullscreenElement || null;
+	}
+
+	function triggerResizeBurst() {
+		const fire = () => window.dispatchEvent(new Event('resize'));
+		fire();
+		requestAnimationFrame(fire);
+		setTimeout(fire, 80);
+		setTimeout(fire, 200);
+	}
+
+	function syncFsUi() {
+		const active = fsMode !== 'none';
+		stageEl.setAttribute('data-fullscreen-active', active ? 'true' : 'false');
+		stageEl.setAttribute('data-fullscreen-mode', fsMode);
+		if (fsMode === 'css') {
+			stageEl.classList.add('hw-css-fullscreen');
+			document.documentElement.classList.add('hw-fs-scroll-lock');
+			document.body.classList.add('hw-fs-scroll-lock');
+		} else {
+			stageEl.classList.remove('hw-css-fullscreen');
+			document.documentElement.classList.remove('hw-fs-scroll-lock');
+			document.body.classList.remove('hw-fs-scroll-lock');
+		}
+		fsBtn.classList.toggle('active', active);
+		fsBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+		fsBtn.setAttribute('aria-label', active ? 'Exit Full Screen' : 'Full Screen');
+		fsBtn.title = active ? 'Exit Full Screen (Esc)' : 'Full Screen';
+		fsIcon.innerHTML = active
+			? '<svg viewBox="0 0 20 20" fill="none" style="width:100%;height:100%"><path d="M7 3v4H3M13 3v4h4M7 17v-4H3M13 17v-4h4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>'
+			: '<svg viewBox="0 0 20 20" fill="none" style="width:100%;height:100%"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>';
+		fsLabel.textContent = active ? 'Exit Full Screen' : 'Full Screen';
+	}
+
+	async function enterFs() {
+		const req = stageEl.requestFullscreen || stageEl.webkitRequestFullscreen || stageEl.mozRequestFullScreen || stageEl.msRequestFullscreen;
+		const enabled = document.fullscreenEnabled !== false && document.webkitFullscreenEnabled !== false;
+		if (req && enabled) {
+			try {
+				const res = req.call(stageEl);
+				if (res && typeof res.then === 'function') await res;
+				await new Promise((r) => setTimeout(r, 16));
+				if (getNativeFsEl() === stageEl) {
+					fsMode = 'native';
+					syncFsUi();
+					triggerResizeBurst();
+					return;
+				}
+			} catch {}
+		}
+		fsMode = 'css';
+		syncFsUi();
+		triggerResizeBurst();
+	}
+
+	async function exitFs() {
+		if (fsMode === 'native') {
+			const ex = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+			try {
+				if (ex && getNativeFsEl()) {
+					const res = ex.call(document);
+					if (res && typeof res.then === 'function') await res;
+				}
+			} catch {}
+			fsMode = 'none';
+			syncFsUi();
+			triggerResizeBurst();
+			return;
+		}
+		if (fsMode === 'css') {
+			fsMode = 'none';
+			syncFsUi();
+			triggerResizeBurst();
+		}
+	}
+
+	function onFsChange() {
+		if (getNativeFsEl() === stageEl) {
+			fsMode = 'native';
+			syncFsUi();
+			triggerResizeBurst();
+		} else if (fsMode === 'native') {
+			fsMode = 'none';
+			syncFsUi();
+			triggerResizeBurst();
+		}
+	}
+
+	document.addEventListener('fullscreenchange', onFsChange);
+	document.addEventListener('webkitfullscreenchange', onFsChange);
+	window.addEventListener('keydown', (e) => {
+		if (fsMode === 'css' && e.key === 'Escape') {
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			exitFs();
+		}
+	}, true);
+
+	fsBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+	fsBtn.addEventListener('click', (e) => {
+		e.stopPropagation();
+		fsBtn.blur();
+		if (fsMode !== 'none') exitFs();
+		else enterFs();
+	});
+
+	if (isGuidedLocked()) {
+		lockScreen.classList.add('visible');
+		stageEl.style.display = 'none';
+		return;
+	}
+
+	window.addEventListener('storage', (e) => {
+		if (e.key === 'kids_homework_guided_access_v1' && isGuidedLocked()) {
+			exitFs();
+			lockScreen.classList.add('visible');
+			stageEl.style.display = 'none';
+		}
+	});
+
+	const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":4264580,"index.wasm":37695054},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+	const GODOT_THREADS_ENABLED = false;
+	const engine = new Engine(GODOT_CONFIG);
+
 	const statusOverlay = document.getElementById('status');
 	const statusProgress = document.getElementById('status-progress');
 	const statusNotice = document.getElementById('status-notice');

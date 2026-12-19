@@ -536,4 +536,27 @@
       opacity: 0;
     }
   }
+
+  :global(.game-stage.is-fullscreen) .findstar,
+  :global(.game-stage.fill-parent) .findstar {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    justify-content: center;
+    padding: 0.75rem 1rem;
+    gap: 0.75rem;
+    box-sizing: border-box;
+  }
+  :global(.game-stage.is-fullscreen) .fs-hero {
+    max-width: min(860px, calc(100% - 1rem));
+    padding: 0.6rem 1rem;
+    padding-right: 1rem;
+  }
+  :global(.game-stage.is-fullscreen) .board {
+    max-width: min(84vw, calc(100dvh - 280px), 680px);
+  }
+  :global(.game-stage.is-fullscreen) .cell img {
+    max-width: 72%;
+    max-height: 72%;
+  }
 </style>

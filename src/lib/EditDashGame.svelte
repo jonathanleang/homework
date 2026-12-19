@@ -4032,4 +4032,24 @@
       display: none;
     }
   }
+
+  :global(.game-stage.is-fullscreen) .editdash-root,
+  :global(.game-stage.fill-parent) .editdash-root {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  :global(.game-stage.is-fullscreen) .top-strip,
+  :global(.game-stage.is-fullscreen) .play-hud,
+  :global(.game-stage.is-fullscreen) .editor-topbar,
+  :global(.game-stage.is-fullscreen) .explore-top {
+    padding-right: 170px;
+  }
 </style>

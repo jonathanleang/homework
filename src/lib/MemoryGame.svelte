@@ -562,4 +562,25 @@
     transform: translateY(3px);
     box-shadow: 0 1px 0 #15803d;
   }
+
+  :global(.game-stage.is-fullscreen) .wrap,
+  :global(.game-stage.fill-parent) .wrap {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    align-content: center;
+    padding: 0.6rem 1rem;
+    gap: 0.6rem;
+    box-sizing: border-box;
+  }
+  :global(.game-stage.is-fullscreen) .art-strip {
+    height: 44px;
+    max-width: 480px;
+  }
+  :global(.game-stage.is-fullscreen) .board {
+    max-width: 96vw;
+    --max-w: calc((94vw - (var(--cols) - 1) * 10px) / var(--cols));
+    --max-h: calc((100dvh - 285px - (var(--rows) - 1) * 10px) / var(--rows));
+    --card-size: min(var(--max-w), var(--max-h), 150px);
+  }
 </style>

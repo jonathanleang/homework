@@ -60,6 +60,8 @@
   // Props & Persisted State
   // ==========================================================================
   export let standalone = false
+  export let isFullscreen = false
+  export let onToggleFullscreen = null
 
   let state = loadState()
   craftAudio.setSoundEnabled(state.settings.sound)
@@ -1102,6 +1104,30 @@
       <button class="icon-btn sound-btn" on:click={toggleSound} title="Toggle Sound" aria-label="Toggle Sound">
         {state.settings.sound ? '🔊' : '🔇'}
       </button>
+      {#if onToggleFullscreen}
+        <button
+          type="button"
+          class="action-btn fs-btn"
+          class:active={isFullscreen}
+          data-action="toggle-fullscreen"
+          aria-pressed={isFullscreen}
+          aria-label={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+          title={isFullscreen ? 'Exit Full Screen (Esc)' : 'Full Screen'}
+          on:click={(e) => {
+            e.currentTarget?.blur?.()
+            onToggleFullscreen()
+          }}
+        >
+          <span class="fs-btn-ico" aria-hidden="true">
+            {#if isFullscreen}
+              <svg viewBox="0 0 20 20" fill="none"><path d="M7 3v4H3M13 3v4h4M7 17v-4H3M13 17v-4h4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            {:else}
+              <svg viewBox="0 0 20 20" fill="none"><path d="M3 7V3h4M17 7V3h-4M3 13v4h4M17 13v4h-4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            {/if}
+          </span>
+          <span class="fs-btn-label">{isFullscreen ? 'Exit Full Screen' : 'Full Screen'}</span>
+        </button>
+      {/if}
     </div>
   </header>
 
@@ -1788,14 +1814,38 @@
 
   .craft-shell.standalone {
     width: 100%;
-    height: 100vh;
-    height: 100dvh;
+    height: 100%;
     min-height: 0;
     max-height: none;
     margin: 0;
     border: none;
     border-radius: 0;
     box-shadow: none;
+  }
+
+  .action-btn.fs-btn {
+    background: linear-gradient(135deg, #334155, #1e293b);
+    border-color: #94a3b8;
+    color: #f8fafc;
+  }
+  .fs-btn-ico {
+    display: inline-flex;
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+  }
+  .fs-btn-ico svg {
+    width: 100%;
+    height: 100%;
+  }
+  .action-btn.fs-btn:hover {
+    background: linear-gradient(135deg, #475569, #334155);
+    border-color: #38bdf8;
+  }
+  .action-btn.fs-btn.active {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border-color: #e0e7ff;
+    color: #ffffff;
   }
 
   /* ---------- Top Bar ---------- */

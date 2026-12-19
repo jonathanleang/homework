@@ -285,6 +285,7 @@
     gap: 0.9rem;
     justify-items: center;
     width: 100%;
+    --wheel-size: min(82vw, 420px);
   }
   .art-strip {
     position: relative;
@@ -380,7 +381,7 @@
   }
   .stage {
     position: relative;
-    width: min(82vw, 420px);
+    width: var(--wheel-size);
     aspect-ratio: 1/1;
     display: grid;
     place-items: center;
@@ -405,7 +406,7 @@
     left: 50%;
     top: 50%;
     transform: rotate(var(--angle))
-      translateX(calc(min(82vw, 420px) * 0.38))
+      translateX(calc(var(--wheel-size) * 0.38))
       rotate(calc(-1 * var(--angle)))
       translateX(-50%);
     font-weight: 800;
@@ -492,5 +493,21 @@
   @keyframes resPop {
     from { transform: scale(0.6); }
     to { transform: scale(1); }
+  }
+
+  :global(.game-stage.is-fullscreen) .wrap,
+  :global(.game-stage.fill-parent) .wrap {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    align-content: center;
+    gap: 0.65rem;
+    padding: 0.5rem 1rem;
+    box-sizing: border-box;
+    --wheel-size: clamp(240px, min(72vw, calc(100dvh - 280px)), 540px);
+  }
+  :global(.game-stage.is-fullscreen) .art-strip {
+    height: 44px;
+    max-width: 460px;
   }
 </style>

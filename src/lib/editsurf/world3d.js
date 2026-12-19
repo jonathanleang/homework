@@ -353,6 +353,8 @@ export function buildBoardMesh(blocks, cache) {
 
 /**
  * Comical blocky Owl Inspector chaser (big eyes, angry brows, flapping wings, cap & badge).
+ * Built facing local +Z (eyes, beak, cap visor, belly, feet all on +Z); rotated by PI
+ * in Play mode so it runs forward (-Z) chasing the runner.
  */
 export function buildOwlInspector(cache) {
   const root = new THREE.Group()
@@ -364,26 +366,36 @@ export function buildOwlInspector(cache) {
   const blueMat = cache.getMaterial(2, '')
 
   addBox(root, 1.15, 1.25, 0.95, bodyMat, cache, 0, 0.95, 0)
-  addBox(root, 0.72, 0.72, 0.1, cache.getMaterial(4, '', { hex: '#fde68a' }), cache, 0, 0.82, -0.48)
-  const head = addBox(root, 1.32, 0.85, 1.0, bodyMat, cache, 0, 1.85, 0)
+  const belly = addBox(root, 0.72, 0.72, 0.1, cache.getMaterial(4, '', { hex: '#fde68a' }), cache, 0, 0.82, 0.48)
+  belly.userData.feature = 'belly'
 
-  // Big white eyes + pupils facing the runner (+Z)
+  const head = new THREE.Group()
+  head.position.set(0, 1.85, 0)
+  const headBox = addBox(head, 1.32, 0.85, 1.0, bodyMat, cache, 0, 0, 0)
+  headBox.userData.feature = 'head'
+
+  // Big white eyes + pupils + angry brows on front (+Z)
   for (const sx of [-1, 1]) {
-    addBox(root, 0.44, 0.44, 0.12, whiteMat, cache, sx * 0.31, 1.92, 0.5)
-    addBox(root, 0.18, 0.22, 0.08, blackMat, cache, sx * 0.28, 1.9, 0.58)
-    const brow = addBox(root, 0.48, 0.1, 0.12, blackMat, cache, sx * 0.31, 2.16, 0.53)
+    const sclera = addBox(head, 0.44, 0.44, 0.12, whiteMat, cache, sx * 0.31, 0.07, 0.5)
+    sclera.userData.feature = 'eye'
+    const pupil = addBox(head, 0.18, 0.22, 0.08, blackMat, cache, sx * 0.28, 0.05, 0.58)
+    pupil.userData.feature = 'pupil'
+    const brow = addBox(head, 0.48, 0.1, 0.12, blackMat, cache, sx * 0.31, 0.31, 0.53)
     brow.rotation.z = sx * 0.32
+    brow.userData.feature = 'face'
   }
 
   const beak = new THREE.Mesh(cache.getPrimitive('cone', 0.16, 0.3, 4), orangeMat)
   beak.rotation.x = Math.PI / 2
-  beak.position.set(0, 1.68, 0.58)
-  root.add(beak)
+  beak.position.set(0, -0.17, 0.58)
+  beak.userData.feature = 'beak'
+  head.add(beak)
 
-  // Inspector cap
-  addBox(root, 1.1, 0.22, 0.9, blueMat, cache, 0, 2.36, 0)
-  addBox(root, 0.9, 0.08, 0.42, blackMat, cache, 0, 2.28, 0.56)
-  addBox(root, 0.18, 0.14, 0.06, cache.getMaterial(4, '', { hex: '#ffd52e', emissive: 0xf59e0b, emissiveIntensity: 0.3 }), cache, 0, 2.36, 0.47)
+  // Inspector cap (visor & gold badge on front +Z)
+  addBox(head, 1.1, 0.22, 0.9, blueMat, cache, 0, 0.51, 0)
+  addBox(head, 0.9, 0.08, 0.42, blackMat, cache, 0, 0.43, 0.56).userData.feature = 'visor'
+  addBox(head, 0.18, 0.14, 0.06, cache.getMaterial(4, '', { hex: '#ffd52e', emissive: 0xf59e0b, emissiveIntensity: 0.3 }), cache, 0, 0.51, 0.47).userData.feature = 'face'
+  root.add(head)
 
   const wingL = addBox(root, 0.22, 0.78, 0.72, wingMat, cache, -0.68, 1.15, 0)
   const wingR = addBox(root, 0.22, 0.78, 0.72, wingMat, cache, 0.68, 1.15, 0)
@@ -764,6 +776,7 @@ export class EditSurfWorld3D {
     this.boardSlot = new THREE.Group()
     this.chaser = buildOwlInspector(this.cache)
     this.chaser.scale.setScalar(0.78)
+    this.chaser.rotation.y = Math.PI
     this.chaser.position.set(0, 0.1, 10.5)
     this.playGroup.add(this.runnerSlot, this.boardSlot, this.chaser)
 
@@ -1520,7 +1533,7 @@ export class EditSurfWorld3D {
     this.boardSlot.position.set(state.x, state.y - 0.14, 0.05)
 
     const laneDelta = LANE_X[state.lane] - state.x
-    u.lean.rotation.z = THREE.MathUtils.lerp(u.lean.rotation.z, -laneDelta * 0.22, Math.min(1, dt * 10))
+    u.lean.rotation.z = THREE.MathUtils.lerp(u.lean.rotation.z, laneDelta * 0.22, Math.min(1, dt * 10))
     u.lean.rotation.y = THREE.MathUtils.lerp(u.lean.rotation.y, -laneDelta * 0.14, Math.min(1, dt * 10))
 
     const phase = state.animTime * (9.5 + state.speed * 0.22)
@@ -1539,7 +1552,7 @@ export class EditSurfWorld3D {
 
     if (isRolling) {
       u.lean.scale.y = THREE.MathUtils.lerp(u.lean.scale.y, 0.5, Math.min(1, dt * 18))
-      u.lean.rotation.x = THREE.MathUtils.lerp(u.lean.rotation.x, -0.55, Math.min(1, dt * 16))
+      u.lean.rotation.x = THREE.MathUtils.lerp(u.lean.rotation.x, 0.55, Math.min(1, dt * 16))
       u.armL.rotation.x = -1.1
       u.armR.rotation.x = -1.1
       u.legL.rotation.x = 1.1

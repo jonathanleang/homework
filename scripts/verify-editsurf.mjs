@@ -72,7 +72,13 @@ import {
   resolveTextureDef,
   compileTextureRows,
 } from '../src/lib/editcraft/blockTextures.js'
-import { SurfMaterialCache, EditSurfWorld3D, isSolidTextureKey } from '../src/lib/editsurf/world3d.js'
+import {
+  SurfMaterialCache,
+  EditSurfWorld3D,
+  buildRunnerRig,
+  buildOwlInspector,
+  isSolidTextureKey,
+} from '../src/lib/editsurf/world3d.js'
 import { COLORS } from '../src/lib/editdash/palette.js'
 import { SHAPE_IDS } from '../src/lib/editcraft/shapes.js'
 import {
@@ -1037,6 +1043,77 @@ try {
   delete globalThis.localStorage
 }
 console.log('✔ Deterministic offline AI (25 kind×theme combos), wire serialization & exact /api/v1/surf/* contract verified')
+
+// ---------------------------------------------------------------------------
+// 6b. Runner & Owl Inspector Chaser Geometry & Facing Regression Tests
+// ---------------------------------------------------------------------------
+{
+  const cache = new SurfMaterialCache()
+  // All 6 preset runners: facial blocks (z > 0) sit on local +Z (Studio front),
+  // and Play rig rotation.y = Math.PI aims them forward along -Z (down the tracks).
+  for (const preset of PRESET_RUNNERS) {
+    const headBlocks = preset.blocks.filter((b) => inferRunnerPart(b) === 'head' && b.y === 5)
+    const frontFaceBlocks = headBlocks.filter((b) => b.z > 0)
+    const backHeadBlocks = headBlocks.filter((b) => b.z < 0)
+    assert.ok(frontFaceBlocks.length >= 2, `${preset.name} must place eyes/face blocks on local +Z`)
+    assert.ok(backHeadBlocks.length >= 1, `${preset.name} must have solid back-of-head blocks on local -Z`)
+
+    const playRig = buildRunnerRig(preset.blocks, cache)
+    playRig.updateMatrixWorld(true)
+    const playFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(playRig.quaternion)
+    assert.ok(playFwd.z < -0.99, `${preset.name} Play rig must face forward (-Z), got (${playFwd.x.toFixed(3)}, ${playFwd.z.toFixed(3)})`)
+
+    // Studio mode sets rotation.y = 0 so front face (+Z) faces the Studio camera
+    playRig.rotation.y = 0
+    playRig.updateMatrixWorld(true)
+    const studioFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(playRig.quaternion)
+    assert.ok(studioFwd.z > 0.99, `${preset.name} Studio rig must face camera (+Z)`)
+  }
+
+  // Owl Inspector chaser: belly, eyes, pupils, beak & cap visor all on local +Z;
+  // when oriented in Play mode (rotation.y = Math.PI), faces forward (-Z) chasing the runner.
+  const owl = buildOwlInspector(cache)
+  owl.updateMatrixWorld(true)
+  let headBox = null
+  let belly = null
+  const faceMeshes = []
+  owl.traverse((obj) => {
+    if (!obj.isMesh) return
+    const f = obj.userData?.feature
+    if (f === 'head') headBox = obj
+    else if (f === 'belly') belly = obj
+    else if (['eye', 'pupil', 'beak', 'visor', 'face'].includes(f)) faceMeshes.push(obj)
+  })
+  assert.ok(headBox, 'Owl Inspector must tag head mesh')
+  assert.ok(belly, 'Owl Inspector must tag belly mesh')
+  assert.ok(faceMeshes.length >= 6, 'Owl Inspector must tag eyes, pupils, brows, beak & cap visor')
+
+  const headCenter = new THREE.Box3().setFromObject(headBox).getCenter(new THREE.Vector3())
+  const bellyCenter = new THREE.Box3().setFromObject(belly).getCenter(new THREE.Vector3())
+  assert.ok(bellyCenter.z > 0.2, `Owl Inspector belly must be on front (+Z), got z=${bellyCenter.z.toFixed(3)}`)
+  for (const m of faceMeshes) {
+    const mc = new THREE.Box3().setFromObject(m).getCenter(new THREE.Vector3())
+    assert.ok(
+      mc.z > headCenter.z + 0.1,
+      `Owl Inspector ${m.userData.feature} (z=${mc.z.toFixed(3)}) must be strictly on front (+Z) of head (z=${headCenter.z.toFixed(3)})`
+    )
+  }
+
+  // Play-mode chaser orientation (rotated by PI so it chases toward -Z, NOT staring backward at camera)
+  owl.rotation.y = Math.PI
+  owl.updateMatrixWorld(true)
+  const owlPlayFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(owl.quaternion)
+  assert.ok(owlPlayFwd.z < -0.99, `Owl Inspector Play forward must align with -Z (chasing runner), got z=${owlPlayFwd.z.toFixed(3)}`)
+  const worldHeadC = new THREE.Box3().setFromObject(headBox).getCenter(new THREE.Vector3())
+  const worldEyes = faceMeshes.filter((m) => m.userData.feature === 'eye')
+  for (const eye of worldEyes) {
+    const ec = new THREE.Box3().setFromObject(eye).getCenter(new THREE.Vector3())
+    assert.ok(ec.z < worldHeadC.z - 0.1, 'In Play mode, Owl Inspector eyes must face forward (-Z) toward runner, NOT backward toward camera (+Z)')
+  }
+
+  cache.dispose()
+}
+console.log('✔ EditSurf runner (all 6 presets) & Owl Inspector chaser front-facing geometry & Play/Studio alignment verified')
 
 // ---------------------------------------------------------------------------
 // 7. Optional --live round-trip against the deployed EditSurf backend

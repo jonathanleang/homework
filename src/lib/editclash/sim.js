@@ -996,6 +996,7 @@ export class ClashSim {
         const wb = this._buildingBox(blocker)
         const wd = distToAABB(t.x, t.z, wb)
         if (wd <= def.range + 0.1) {
+          t.facing = Math.atan2((wb.minZ + wb.maxZ) / 2 - t.z, (wb.minX + wb.maxX) / 2 - t.x)
           if (t.cooldown > 0) t.cooldown -= 1
           if (t.cooldown <= 0) {
             t.cooldown = def.attackTicks

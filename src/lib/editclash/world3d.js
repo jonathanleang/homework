@@ -21,6 +21,10 @@ import { buildingCenter, distToAABB } from './sim.js'
 
 const HALF = GRID_SIZE / 2
 
+export function facingToYawZ(facing) {
+  return Math.PI / 2 - facing
+}
+
 export function isSolidTextureKey(textureKey) {
   if (textureKey == null) return true
   const clean = String(textureKey).trim().toLowerCase()
@@ -353,21 +357,27 @@ export function buildBuildingModel(type, cache, style = {}, neighborWalls = null
       const owlBody = cache.getMaterial(12, '', { hex: '#8d6e63' })
       const owlDark = cache.getMaterial(12, '', { hex: '#5d4037' })
       addBox(owl, 0.32, 0.32, 0.28, owlBody, cache, 0, 0.18, 0)
-      addBox(owl, 0.38, 0.28, 0.32, owlBody, cache, 0, 0.44, 0)
+      const owlHead = addBox(owl, 0.38, 0.28, 0.32, owlBody, cache, 0, 0.44, 0)
+      owlHead.userData.feature = 'head'
       for (const sx of [-0.14, 0.14]) {
         addBox(owl, 0.09, 0.12, 0.09, owlDark, cache, sx, 0.62, 0)
       }
-      addBox(owl, 0.3, 0.16, 0.05, creamMat, cache, 0, 0.45, 0.17)
+      const owlFace = addBox(owl, 0.3, 0.16, 0.05, creamMat, cache, 0, 0.45, 0.17)
+      owlFace.userData.feature = 'face'
       for (const sx of [-0.09, 0.09]) {
-        addBox(owl, 0.12, 0.12, 0.05, whiteMat, cache, sx, 0.47, 0.18)
-        addBox(owl, 0.055, 0.065, 0.04, cache.getMaterial(5, ''), cache, sx, 0.47, 0.21)
+        const sclera = addBox(owl, 0.12, 0.12, 0.05, whiteMat, cache, sx, 0.47, 0.18)
+        sclera.userData.feature = 'eye'
+        const pupil = addBox(owl, 0.055, 0.065, 0.04, cache.getMaterial(5, ''), cache, sx, 0.47, 0.21)
+        pupil.userData.feature = 'pupil'
       }
       const beak = addPrim(owl, 'cone', [0.055, 0.09, 4], cache.getMaterial(9, ''), cache, 0, 0.39, 0.2)
       beak.rotation.x = Math.PI / 2
+      beak.userData.feature = 'beak'
       const wingL = addBox(owl, 0.07, 0.24, 0.22, owlDark, cache, -0.19, 0.18, 0)
       const wingR = addBox(owl, 0.07, 0.24, 0.22, owlDark, cache, 0.19, 0.18, 0)
       const bow = addPrim(owl, 'torus', [0.14, 0.02, 5, 10, Math.PI], darkWoodMat, cache, 0.12, 0.2, 0.18)
-      bow.rotation.y = Math.PI / 2
+      bow.rotation.set(0, -Math.PI / 2, -Math.PI / 2)
+      bow.userData.feature = 'weapon'
       root.add(owl)
       parts.owl = owl
       parts.wingL = wingL
@@ -573,8 +583,10 @@ function addEyes(parent, cache, y, z, spread = 0.1, size = 0.07) {
   const white = cache.getMaterial(14, '')
   const black = cache.getMaterial(5, '')
   for (const sx of [-spread, spread]) {
-    addBox(parent, size * 1.5, size * 1.6, size * 0.6, white, cache, sx, y, z)
-    addBox(parent, size * 0.7, size * 0.8, size * 0.5, black, cache, sx, y, z + size * 0.35)
+    const sclera = addBox(parent, size * 1.5, size * 1.6, size * 0.6, white, cache, sx, y, z)
+    sclera.userData.feature = 'eye'
+    const pupil = addBox(parent, size * 0.7, size * 0.8, size * 0.5, black, cache, sx, y, z + size * 0.35)
+    pupil.userData.feature = 'pupil'
   }
 }
 
@@ -595,9 +607,10 @@ export function buildTroopModel(kind, cache, troopColor = 4) {
       const orange = cache.getMaterial(9, '')
       const red = cache.getMaterial(1, '')
       addBox(body, 0.5, 0.42, 0.44, yellow, cache, 0, 0.44, 0)
-      addBox(body, 0.4, 0.34, 0.36, yellow, cache, 0, 0.78, 0.03)
+      addBox(body, 0.4, 0.34, 0.36, yellow, cache, 0, 0.78, 0.03).userData.feature = 'head'
       const beak = addPrim(body, 'cone', [0.09, 0.16, 4], orange, cache, 0, 0.74, 0.25)
       beak.rotation.x = Math.PI / 2
+      beak.userData.feature = 'beak'
       addEyes(body, cache, 0.82, 0.2, 0.1, 0.06)
       // Red comb / plume
       addBox(body, 0.08, 0.14, 0.1, red, cache, 0, 0.99, 0.08)
@@ -633,18 +646,20 @@ export function buildTroopModel(kind, cache, troopColor = 4) {
       const cream = cache.getMaterial(14, '', { hex: '#fef3c7' })
       addBox(body, 0.4, 0.42, 0.34, owlMat, cache, 0, 0.42, 0)
       addBox(body, 0.26, 0.3, 0.06, cream, cache, 0, 0.4, 0.17)
-      addBox(body, 0.44, 0.34, 0.38, hoodMat, cache, 0, 0.76, 0)
+      addBox(body, 0.44, 0.34, 0.38, hoodMat, cache, 0, 0.76, 0).userData.feature = 'head'
       for (const sx of [-0.16, 0.16]) {
         addBox(body, 0.1, 0.13, 0.1, owlDark, cache, sx, 0.97, -0.02)
       }
-      addBox(body, 0.34, 0.2, 0.06, cream, cache, 0, 0.75, 0.2)
+      addBox(body, 0.34, 0.2, 0.06, cream, cache, 0, 0.75, 0.2).userData.feature = 'face'
       addEyes(body, cache, 0.77, 0.24, 0.09, 0.06)
       const beak = addPrim(body, 'cone', [0.06, 0.1, 4], cache.getMaterial(9, ''), cache, 0, 0.67, 0.25)
       beak.rotation.x = Math.PI / 2
+      beak.userData.feature = 'beak'
       const wingL = addBox(body, 0.08, 0.3, 0.26, owlDark, cache, -0.23, 0.44, 0)
       const wingR = addBox(body, 0.08, 0.3, 0.26, owlDark, cache, 0.23, 0.44, 0)
       const bow = addPrim(body, 'torus', [0.2, 0.028, 5, 12, Math.PI], owlDark, cache, 0.14, 0.46, 0.26)
-      bow.rotation.y = Math.PI / 2
+      bow.rotation.set(0, -Math.PI / 2, -Math.PI / 2)
+      bow.userData.feature = 'weapon'
       addBox(body, 0.015, 0.38, 0.015, white, cache, 0.14, 0.46, 0.26)
       const legL = addBox(body, 0.09, 0.18, 0.09, cache.getMaterial(9, ''), cache, -0.1, 0.09, 0)
       const legR = addBox(body, 0.09, 0.18, 0.09, cache.getMaterial(9, ''), cache, 0.1, 0.09, 0)
@@ -664,7 +679,7 @@ export function buildTroopModel(kind, cache, troopColor = 4) {
       addBox(body, 0.28, 0.26, 0.54, armorDark, cache, -0.46, 0.94, 0)
       addBox(body, 0.28, 0.26, 0.54, armorDark, cache, 0.46, 0.94, 0)
       // Head + friendly helmet
-      addBox(body, 0.46, 0.38, 0.42, skin, cache, 0, 1.2, 0.04)
+      addBox(body, 0.46, 0.38, 0.42, skin, cache, 0, 1.2, 0.04).userData.feature = 'head'
       addBox(body, 0.52, 0.16, 0.46, helmet, cache, 0, 1.42, 0.04)
       addBox(body, 0.1, 0.18, 0.48, cache.getMaterial(1, ''), cache, 0, 1.55, 0.02)
       addEyes(body, cache, 1.22, 0.25, 0.1, 0.05)
@@ -697,9 +712,9 @@ export function buildTroopModel(kind, cache, troopColor = 4) {
       const darkMetal = cache.getMaterial(5, '', { hex: '#334155' })
       const glow = cache.getMaterial(6, '', { hex: '#22d3ee', emissive: 0x06b6d4, emissiveIntensity: 0.9 })
       addBox(body, 0.46, 0.34, 0.38, metal, cache, 0, 0.36, 0)
-      addBox(body, 0.44, 0.26, 0.4, metal, cache, 0, 0.62, 0)
-      addBox(body, 0.11, 0.07, 0.04, glow, cache, -0.1, 0.64, 0.21)
-      addBox(body, 0.11, 0.07, 0.04, glow, cache, 0.1, 0.64, 0.21)
+      addBox(body, 0.44, 0.26, 0.4, metal, cache, 0, 0.62, 0).userData.feature = 'head'
+      addBox(body, 0.11, 0.07, 0.04, glow, cache, -0.1, 0.64, 0.21).userData.feature = 'eye'
+      addBox(body, 0.11, 0.07, 0.04, glow, cache, 0.1, 0.64, 0.21).userData.feature = 'eye'
       // Arms raised overhead
       addBox(body, 0.09, 0.3, 0.1, darkMetal, cache, -0.26, 0.68, 0.04).rotation.z = -0.35
       addBox(body, 0.09, 0.3, 0.1, darkMetal, cache, 0.26, 0.68, 0.04).rotation.z = 0.35
@@ -727,8 +742,8 @@ export function buildTroopModel(kind, cache, troopColor = 4) {
       const wingMembrane = cache.getMaterial(9, '', { hex: '#fb923c' })
       addBox(body, 0.54, 0.4, 0.76, scaleMat, cache, 0, 0.4, -0.04)
       addBox(body, 0.38, 0.18, 0.58, bellyMat, cache, 0, 0.24, 0.02)
-      addBox(body, 0.44, 0.36, 0.44, scaleMat, cache, 0, 0.68, 0.42)
-      addBox(body, 0.32, 0.2, 0.3, scaleMat, cache, 0, 0.6, 0.7)
+      addBox(body, 0.44, 0.36, 0.44, scaleMat, cache, 0, 0.68, 0.42).userData.feature = 'head'
+      addBox(body, 0.32, 0.2, 0.3, scaleMat, cache, 0, 0.6, 0.7).userData.feature = 'snout'
       for (const sx of [-0.1, 0.1]) {
         addBox(body, 0.04, 0.04, 0.04, black, cache, sx, 0.65, 0.85)
       }
@@ -767,7 +782,7 @@ export function buildTroopModel(kind, cache, troopColor = 4) {
       const hair = cache.getMaterial(4, '', { hex: '#fbbf24' })
       addBox(body, 0.34, 0.38, 0.28, dress, cache, 0, 0.34, 0)
       addBox(body, 0.38, 0.08, 0.32, goldMat, cache, 0, 0.16, 0)
-      addBox(body, 0.32, 0.3, 0.3, skin, cache, 0, 0.64, 0)
+      addBox(body, 0.32, 0.3, 0.3, skin, cache, 0, 0.64, 0).userData.feature = 'head'
       addBox(body, 0.36, 0.12, 0.34, hair, cache, 0, 0.8, -0.02)
       addEyes(body, cache, 0.66, 0.16, 0.07, 0.045)
       // Golden halo
@@ -1720,8 +1735,12 @@ export class EditClashWorld3D {
 
       // Defense aiming, recoil & idle animations
       if (b.type === 'cannon' && parts.turret) {
-        const localTarget = b.aimAngle - holder.rotation.y
-        parts.turret.rotation.y += (localTarget - parts.turret.rotation.y) * Math.min(1, dt * 10)
+        const localTarget = -b.aimAngle - holder.rotation.y
+        const delta = Math.atan2(
+          Math.sin(localTarget - parts.turret.rotation.y),
+          Math.cos(localTarget - parts.turret.rotation.y)
+        )
+        parts.turret.rotation.y += delta * Math.min(1, dt * 10)
         if (holder.userData.recoil > 0) {
           holder.userData.recoil = Math.max(0, holder.userData.recoil - dt * 4.5)
           if (parts.barrelGroup) parts.barrelGroup.position.x = -holder.userData.recoil * 0.18
@@ -1730,10 +1749,10 @@ export class EditClashWorld3D {
         }
       }
       if (b.type === 'air_rocket' && parts.rack) {
-        parts.rack.rotation.y = b.aimAngle + Math.PI / 2
+        parts.rack.rotation.y = -Math.PI / 2 - b.aimAngle
       }
       if (b.type === 'archer_tower' && parts.owl) {
-        parts.owl.rotation.y = b.aimAngle - Math.PI / 2
+        parts.owl.rotation.y = facingToYawZ(b.aimAngle)
         const flap = b.cooldown > def.attackTicks - 6 ? Math.sin(elapsed * 40) * 0.6 : Math.sin(elapsed * 3) * 0.08
         parts.wingL.rotation.z = flap
         parts.wingR.rotation.z = -flap
@@ -1783,7 +1802,7 @@ export class EditClashWorld3D {
 
       const def = TROOP_DEFS[t.kind]
       let y = 0.09
-      let spinY = t.facing - Math.PI / 2
+      let spinY = facingToYawZ(t.facing)
       let tiltZ = 0
 
       if (t.launchedTicks > 0) {
@@ -1811,10 +1830,10 @@ export class EditClashWorld3D {
       if (t.kind === 'brawler') {
         if (parts.legL) parts.legL.rotation.x = moving ? Math.sin(wp) * 0.7 : 0
         if (parts.legR) parts.legR.rotation.x = moving ? -Math.sin(wp) * 0.7 : 0
-        if (parts.swordArm) parts.swordArm.rotation.x = t.attackAnim > 0 ? -1.35 : moving ? Math.sin(wp) * 0.25 : 0
-        if (parts.shieldArm) parts.shieldArm.rotation.x = t.attackAnim > 0 ? -0.45 : 0
+        if (parts.swordArm) parts.swordArm.rotation.x = t.attackAnim > 0 ? 1.15 : moving ? Math.sin(wp) * 0.25 : 0
+        if (parts.shieldArm) parts.shieldArm.rotation.x = t.attackAnim > 0 ? -0.25 : 0
         parts.body.position.y = moving ? Math.abs(Math.sin(wp)) * 0.09 : 0
-        parts.body.rotation.x = t.attackAnim > 0 ? -0.22 : 0
+        parts.body.rotation.x = t.attackAnim > 0 ? 0.22 : 0
       } else if (t.kind === 'archer') {
         if (parts.legL) parts.legL.rotation.x = moving ? Math.sin(wp) * 0.55 : 0
         if (parts.legR) parts.legR.rotation.x = moving ? -Math.sin(wp) * 0.55 : 0

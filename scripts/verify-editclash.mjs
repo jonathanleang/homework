@@ -47,6 +47,7 @@ import {
   EditClashWorld3D,
   buildBuildingModel,
   buildTroopModel,
+  facingToYawZ,
   isSolidTextureKey,
 } from '../src/lib/editclash/world3d.js'
 import {
@@ -384,6 +385,185 @@ console.log('✔ Offline AI generator (30 prompt×theme combos) & 3 auto-layouts
   assert.equal(cache.textures.size, 0)
 }
 console.log('✔ ClashMaterialCache & all 12 building / 6 troop model builders verified')
+
+// ---------------------------------------------------------------------------
+// 6b. Geometry & World-Space Facing Regression Tests (All 6 Troops + Defenses)
+// ---------------------------------------------------------------------------
+{
+  const cache = new ClashMaterialCache()
+  const localCenter = (mesh, root) => {
+    root.updateMatrixWorld(true)
+    const invRoot = root.matrixWorld.clone().invert()
+    const box = new THREE.Box3().setFromObject(mesh)
+    const c = box.getCenter(new THREE.Vector3())
+    return c.applyMatrix4(invRoot)
+  }
+
+  const assertFrontFacingGeometry = (rig, label) => {
+    let headMesh = null
+    const eyes = []
+    const pupils = []
+    const faceFeatures = []
+    rig.traverse((obj) => {
+      if (!obj.isMesh) return
+      const f = obj.userData?.feature
+      if (f === 'head') headMesh = obj
+      else if (f === 'eye') { eyes.push(obj); faceFeatures.push(obj) }
+      else if (f === 'pupil') { pupils.push(obj); faceFeatures.push(obj) }
+      else if (f === 'beak' || f === 'face' || f === 'snout') faceFeatures.push(obj)
+    })
+    assert.ok(headMesh, `${label} must tag its head mesh`)
+    assert.ok(eyes.length >= 2, `${label} must have at least 2 eye/visor meshes (got ${eyes.length})`)
+    const headC = localCenter(headMesh, rig)
+    for (const feat of faceFeatures) {
+      const fc = localCenter(feat, rig)
+      assert.ok(
+        fc.z > headC.z + 0.05,
+        `${label} ${feat.userData.feature} (z=${fc.z.toFixed(3)}) must be strictly in front (+Z) of head center (z=${headC.z.toFixed(3)})`
+      )
+    }
+    if (pupils.length > 0) {
+      const eyeAvgZ = eyes.reduce((s, m) => s + localCenter(m, rig).z, 0) / eyes.length
+      const pupilAvgZ = pupils.reduce((s, m) => s + localCenter(m, rig).z, 0) / pupils.length
+      assert.ok(
+        pupilAvgZ > eyeAvgZ,
+        `${label} pupils (z=${pupilAvgZ.toFixed(3)}) must protrude forward (+Z) past eye sclera (z=${eyeAvgZ.toFixed(3)})`
+      )
+    }
+  }
+
+  for (const kind of Object.keys(TROOP_DEFS)) {
+    const rig = buildTroopModel(kind, cache, 4)
+    assertFrontFacingGeometry(rig, `Troop ${kind}`)
+  }
+  const towerModel = buildBuildingModel('archer_tower', cache, { castleColor: 1 })
+  assert.ok(towerModel.userData.parts.owl, 'archer_tower must expose owl rig')
+  assertFrontFacingGeometry(towerModel.userData.parts.owl, 'archer_tower owl')
+
+  // Verify world-space forward alignment across all 8 cardinal + diagonal directions
+  const testDirs = [
+    [1, 0], [-1, 0], [0, 1], [0, -1],
+    [1, 1], [1, -1], [-1, 1], [-1, -1],
+  ]
+
+  const world = createHeadlessWorld()
+  const arenaBase = makeTestBase([
+    { id: 'th', type: 'town_hall', gx: 7, gz: 7 },
+    { id: 'at', type: 'archer_tower', gx: 5, gz: 7 },
+    { id: 'cn', type: 'cannon', gx: 10, gz: 7 },
+    { id: 'ar', type: 'air_rocket', gx: 7, gz: 10 },
+  ])
+  const sim = new ClashSim({
+    base: arenaBase,
+    army: { brawler: 1, archer: 1, giant: 1, wallbreaker: 1, dragon: 1, healer: 1 },
+    seed: 11,
+  })
+  world.setBase(arenaBase)
+  world.setSim(sim)
+
+  const troopKinds = Object.keys(TROOP_DEFS)
+  troopKinds.forEach((kind, idx) => {
+    sim.deployTroop(kind, -7.5, -3 + idx)
+  })
+  world.syncFromSim(1 / 60, 0)
+
+  for (const [dx, dz] of testDirs) {
+    const len = Math.hypot(dx, dz)
+    const nx = dx / len
+    const nz = dz / len
+    const ang = Math.atan2(dz, dx)
+
+    for (const t of sim.troops) {
+      t.facing = ang
+    }
+    for (const b of sim.buildings) {
+      if (['archer_tower', 'cannon', 'air_rocket'].includes(b.type)) {
+        b.aimAngle = ang
+      }
+    }
+    // Sync enough frames for smooth turret lerp to converge
+    for (let f = 0; f < 60; f++) world.syncFromSim(1 / 20, f / 20)
+
+    for (const t of sim.troops) {
+      const entry = world.troopMeshes.get(t.id)
+      assert.ok(entry, `Missing troop mesh for ${t.kind}`)
+      entry.root.updateMatrixWorld(true)
+      const worldFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(entry.root.quaternion)
+      const dot = worldFwd.x * nx + worldFwd.z * nz
+      assert.ok(dot > 0.99, `Troop ${t.kind} world forward dot=${dot.toFixed(4)} for dir [${dx},${dz}]`)
+
+      // End-to-end check: transformed world (eyes - head) vector must also align with target dir
+      let headC = null
+      const eyePts = []
+      entry.root.traverse((obj) => {
+        if (!obj.isMesh) return
+        if (obj.userData?.feature === 'head') headC = new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3())
+        if (obj.userData?.feature === 'eye') eyePts.push(new THREE.Box3().setFromObject(obj).getCenter(new THREE.Vector3()))
+      })
+      const eyeC = eyePts.reduce((acc, p) => acc.add(p), new THREE.Vector3()).divideScalar(eyePts.length)
+      const faceDir = new THREE.Vector2(eyeC.x - headC.x, eyeC.z - headC.z).normalize()
+      const eyeDot = faceDir.x * nx + faceDir.y * nz
+      assert.ok(eyeDot > 0.99, `Troop ${t.kind} world eyes-to-head dot=${eyeDot.toFixed(4)} for dir [${dx},${dz}]`)
+    }
+
+    // Archer tower owl aim check
+    const atBuilding = sim.buildings.find((b) => b.type === 'archer_tower')
+    const atOwl = world.buildingMeshes.get(atBuilding.id).userData.model.userData.parts.owl
+    atOwl.updateMatrixWorld(true)
+    const owlQuat = atOwl.getWorldQuaternion(new THREE.Quaternion())
+    const owlFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(owlQuat)
+    assert.ok(owlFwd.x * nx + owlFwd.z * nz > 0.99, `Archer Tower owl world forward mismatch for dir [${dx},${dz}]`)
+
+    // Cannon barrel (+X local) aim check
+    const cnBuilding = sim.buildings.find((b) => b.type === 'cannon')
+    const cnTurret = world.buildingMeshes.get(cnBuilding.id).userData.model.userData.parts.turret
+    cnTurret.updateMatrixWorld(true)
+    const cnFwd = new THREE.Vector3(1, 0, 0).applyQuaternion(cnTurret.getWorldQuaternion(new THREE.Quaternion()))
+    assert.ok(cnFwd.x * nx + cnFwd.z * nz > 0.99, `Cannon turret world forward mismatch for dir [${dx},${dz}]`)
+
+    // Air rocket rack (-Z local tilt) aim check
+    const arBuilding = sim.buildings.find((b) => b.type === 'air_rocket')
+    const arRack = world.buildingMeshes.get(arBuilding.id).userData.model.userData.parts.rack
+    arRack.updateMatrixWorld(true)
+    const arFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(arRack.getWorldQuaternion(new THREE.Quaternion()))
+    assert.ok(arFwd.x * nx + arFwd.z * nz > 0.99, `Air Rocket rack world forward mismatch for dir [${dx},${dz}]`)
+  }
+
+  // Real sim marching & attacking toward center from all 4 cardinal borders
+  for (const [sx, sz, ex, ez] of [
+    [-7.5, -0.5, 1, 0],
+    [7.5, -0.5, -1, 0],
+    [-0.5, -7.5, 0, 1],
+    [-0.5, 7.5, 0, -1],
+  ]) {
+    const marchSim = new ClashSim({
+      base: makeTestBase([{ id: 'th', type: 'town_hall', gx: 7, gz: 7 }]),
+      army: { brawler: 1 },
+      seed: 19,
+    })
+    marchSim.deployTroop('brawler', sx, sz)
+    for (let i = 0; i < 6; i++) marchSim.step()
+    const t = marchSim.troops[0]
+    const px = t.x
+    const pz = t.z
+    marchSim.step()
+    const vx = t.x - px
+    const vz = t.z - pz
+    const vLen = Math.hypot(vx, vz)
+    assert.ok(vLen > 0.01, `Troop from (${sx},${sz}) must be marching`)
+    const yaw = facingToYawZ(t.facing)
+    const fwdX = Math.sin(yaw)
+    const fwdZ = Math.cos(yaw)
+    const velDot = (fwdX * vx + fwdZ * vz) / vLen
+    assert.ok(velDot > 0.99, `Marching troop from (${sx},${sz}) world forward must match velocity, got dot=${velDot.toFixed(4)}`)
+    assert.ok(fwdX * ex + fwdZ * ez > 0.95, `Marching troop from (${sx},${sz}) must head toward (${ex},${ez})`)
+  }
+
+  world.particleGeo.dispose()
+  world.cache.dispose()
+  cache.dispose()
+}
+console.log('✔ Geometry & world-space facing regression tests passed for all 6 troops + Archer Tower, Cannon & Air Rocket across 8 directions')
 
 // Headless 3D lifecycle harness (same pattern as EditSurf verification)
 function createHeadlessWorld() {
